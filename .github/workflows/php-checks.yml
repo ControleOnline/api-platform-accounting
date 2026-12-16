@@ -1,0 +1,48 @@
+name: PHP checks
+
+on:
+  pull_request:
+    branches: [dev, staging, master]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: soap, openssl, dom, zip, mbstring
+          tools: composer
+          coverage: none
+      - name: Syntax check (php -l)
+        run: |
+          set -e
+          find src tests -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+      - name: NF-e XML builder against the official schema (sped-nfe pinned to the API version)
+        run: |
+          set -e
+          mkdir -p /tmp/ci && cd /tmp/ci
+          composer init --no-interaction --name tmp/ci >/dev/null
+          composer config minimum-stability dev
+          composer config prefer-stable true
+          composer require --no-interaction --no-progress "nfephp-org/sped-nfe:dev-master#6996df84865210049e6d36a23861d71c1d329b33" >/dev/null
+          composer require --dev --no-interaction --no-progress phpunit/phpunit:^12 >/dev/null
+          cat > /tmp/ci/autoload.php <<'PHP'
+          <?php
+          require '/tmp/ci/vendor/autoload.php';
+          spl_autoload_register(static function (string $class): void {
+              $prefix = 'ControleOnline\\';
+              if (str_starts_with($class, $prefix)) {
+                  $file = getenv('GITHUB_WORKSPACE') . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+                  if (is_file($file)) {
+                      require $file;
+                  }
+              }
+          });
+          PHP
+          cd "$GITHUB_WORKSPACE"
+          /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/NFeSaleXmlBuilderTest.php
