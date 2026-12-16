@@ -17,7 +17,9 @@ class CertificateCheckService extends NFePHP
 
     public function check(People $company, bool $querySefaz = true): array
     {
+        // The document column is numeric: a CNPJ starting with 0 loses it, so pad back to 14 digits.
         $companyCnpj = $this->digits($company->getOneDocument()?->getDocument());
+        $companyCnpj = $companyCnpj === '' ? '' : str_pad($companyCnpj, 14, '0', STR_PAD_LEFT);
         $environment = $this->configValue($company, 'receita-federal-environment') ?: '2';
         $result = [
             'company' => ['id' => $company->getId(), 'name' => $company->getName(), 'cnpj' => $companyCnpj],
@@ -69,12 +71,15 @@ class CertificateCheckService extends NFePHP
             $result['validTo'] = date(DATE_ATOM, (int) $info['validTo_time_t']);
             $result['expired'] = time() > (int) $info['validTo_time_t'];
         }
-        if (!$result['cnpjMatchesCompany']) {
+        if ($companyCnpj === '') {
+            $result['errors'][] = 'A empresa não tem CNPJ cadastrado (documento CNPJ da pessoa jurídica).';
+        } elseif (!$result['cnpjMatchesCompany']) {
             $result['errors'][] = 'O CNPJ do certificado não é o CNPJ da empresa.';
         }
 
         if ($querySefaz) {
-            $result['sefaz'] = $this->sefazStatus($company, $content, (string) $password, $environment, $companyCnpj);
+            // The status query only needs a valid CNPJ in the NFePHP config: fall back to the certificate one.
+            $result['sefaz'] = $this->sefazStatus($company, $content, (string) $password, $environment, $companyCnpj !== '' ? $companyCnpj : (string) $result['cnpj']);
         }
 
         return $result;
