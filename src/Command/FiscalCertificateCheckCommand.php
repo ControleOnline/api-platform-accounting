@@ -4,33 +4,54 @@ namespace ControleOnline\Command;
 
 use ControleOnline\Entity\PeopleDomain;
 use ControleOnline\Service\CertificateCheckService;
+use ControleOnline\Service\DatabaseSwitchService;
+use ControleOnline\Service\LoggerService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Lock\LockFactory;
 
 #[AsCommand(name: 'fiscal:certificate:check', description: 'Confere o certificado fiscal da empresa do domínio (titular, CNPJ, validade, senha e status da SEFAZ). Não exibe senha nem chave.')]
-class FiscalCertificateCheckCommand extends Command
+class FiscalCertificateCheckCommand extends DefaultCommand
 {
     public function __construct(
+        LockFactory $lockFactory,
+        DatabaseSwitchService $databaseSwitchService,
+        LoggerService $loggerService,
         private EntityManagerInterface $manager,
         private CertificateCheckService $checker,
     ) {
-        parent::__construct();
+        $this->lockFactory = $lockFactory;
+        $this->databaseSwitchService = $databaseSwitchService;
+        $this->loggerService = $loggerService;
+        parent::__construct('fiscal:certificate:check');
     }
 
     protected function configure(): void
     {
+        // --domain comes from DefaultCommand, which switches to the tenant database of that domain.
         $this
-            ->addOption('domain', null, InputOption::VALUE_REQUIRED, 'Domínio da empresa (App-Domain), ex.: erp.jaguncos.com.br')
             ->addOption('no-sefaz', null, InputOption::VALUE_NONE, 'Não consultar o status do serviço na SEFAZ')
             ->addOption('json', null, InputOption::VALUE_NONE, 'Saída em JSON');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        if (trim((string) $input->getOption('domain')) === '') {
+            $output->writeln('<error>Informe --domain=<host>.</error>');
+            return Command::INVALID;
+        }
+
+        return parent::execute($input, $output);
+    }
+
+    protected function runCommand(): int
+    {
+        $input = $this->input;
+        $output = $this->output;
         $domain = strtolower(trim((string) $input->getOption('domain')));
         $domain = (string) preg_replace('#^[a-z][a-z0-9+.-]*://#', '', $domain);
         $domain = (string) preg_replace('#[/?\#].*$#', '', $domain);
