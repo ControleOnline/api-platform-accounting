@@ -4,6 +4,8 @@ namespace ControleOnline\Service;
 
 use ControleOnline\Entity\Order;
 use ControleOnline\Library\NFePHP;
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
 use NFePHP\Common\Signer;
 
 final class NfseNationalService extends NFePHP
@@ -180,24 +182,21 @@ final class NfseNationalService extends NFePHP
             file_put_contents($certPath, (string) $cert->publicKey);
             file_put_contents($keyPath, (string) $cert->privateKey);
             $body = json_encode(['dpsXmlGZipB64' => base64_encode(gzencode($xml, 9))], JSON_THROW_ON_ERROR);
-            $handle = curl_init($base . '/nfse');
-            curl_setopt_array($handle, [
-                CURLOPT_POST => true,
-                CURLOPT_POSTFIELDS => $body,
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
-                CURLOPT_SSLCERT => $certPath,
-                CURLOPT_SSLKEY => $keyPath,
-                CURLOPT_TIMEOUT => 60,
-            ]);
-            $raw = curl_exec($handle);
-            $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
-            $error = curl_error($handle);
-            curl_close($handle);
-            $response = is_string($raw) ? json_decode($raw, true) : null;
-            if ($error !== '') {
-                throw new \RuntimeException('Falha de comunicação com a SEFIN: ' . $error);
+            // Guzzle instead of curl (app-community#1790): client certificate (mTLS) required by the SEFIN.
+            try {
+                $result = (new Client())->post($base . '/nfse', [
+                    'body' => $body,
+                    'headers' => ['Content-Type' => 'application/json', 'Accept' => 'application/json'],
+                    'cert' => $certPath,
+                    'ssl_key' => $keyPath,
+                    'timeout' => 60,
+                    'http_errors' => false,
+                ]);
+            } catch (GuzzleException $e) {
+                throw new \RuntimeException('Falha de comunicação com a SEFIN: ' . $e->getMessage());
             }
+            $status = $result->getStatusCode();
+            $response = json_decode((string) $result->getBody(), true);
             if (!is_array($response)) {
                 throw new \RuntimeException('A SEFIN retornou uma resposta inválida (HTTP ' . $status . ').');
             }
