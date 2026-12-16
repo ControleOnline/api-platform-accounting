@@ -6,6 +6,7 @@ use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
+use ControleOnline\Controller\CertificateCheckAction;
 use ControleOnline\Controller\DownloadOrderNFAction;
 use ControleOnline\Controller\InvoiceTaxUploadController;
 use ControleOnline\Controller\ListInvoicesWithoutCteAction;
@@ -35,6 +36,14 @@ use Symfony\Component\Serializer\Attribute\Groups;
             name: 'orders_without_fiscal_document',
             uriTemplate: '/orders/without-fiscal-document',
             controller: ListOrdersWithoutFiscalDocumentAction::class,
+            read: false,
+            output: false,
+            security: 'is_granted(\'ROLE_HUMAN\')'
+        ),
+        new GetCollection(
+            name: 'fiscal_certificate_check',
+            uriTemplate: '/invoice_taxes/certificate-check',
+            controller: CertificateCheckAction::class,
             read: false,
             output: false,
             security: 'is_granted(\'ROLE_HUMAN\')'
