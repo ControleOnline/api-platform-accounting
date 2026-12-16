@@ -583,8 +583,37 @@ class NFePHP
             return ((int) $value) + 1;
         }
 
-        $key = $this->model === '65' ? 'receita-federal-nfce-last-number' : 'receita-federal-nfe-last-number';
-        return ((int) ($this->configValue($provider, $key) ?: 0)) + 1;
+        $prefix = $this->model === '65' ? 'receita-federal-nfce' : 'receita-federal-nfe';
+        $serie = $this->configValue($provider, $prefix . '-serie') ?: '1';
+        $configuredNext = (int) ($this->configValue($provider, $prefix . '-next-number') ?: 0);
+        $lastRegistered = (int) ($this->configValue($provider, $prefix . '-last-number') ?: 0);
+        $lastIssued = $this->getLastIssuedFiscalNumber($provider, $serie);
+
+        // Never reuse a number: the configured next number (e.g. continuing another issuer)
+        // only wins when it is ahead of everything already issued in this series.
+        return max(1, $configuredNext, $lastRegistered + 1, $lastIssued + 1);
+    }
+
+    protected function getLastIssuedFiscalNumber($provider, string $serie): int
+    {
+        if (!$provider || !method_exists($provider, 'getId') || !$provider->getId()) {
+            return 0;
+        }
+
+        $value = $this->manager->getConnection()->fetchOne(
+            'SELECT MAX(CAST(fiscal_number AS UNSIGNED)) FROM invoice_tax'
+            . ' WHERE provider_id = :provider AND invoice_model = :model'
+            . ' AND fiscal_number IS NOT NULL'
+            . ' AND (fiscal_series = :serie OR CAST(fiscal_series AS UNSIGNED) = :serieNumber)',
+            [
+                'provider' => $provider->getId(),
+                'model' => (int) $this->model,
+                'serie' => $serie,
+                'serieNumber' => (int) $serie,
+            ]
+        );
+
+        return (int) ($value ?: 0);
     }
 
     public function registerFiscalNumber(Order $order, int $number): void
