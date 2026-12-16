@@ -418,7 +418,7 @@ class NFePHP
         return $this->readCertificate($certContent->getContent(true), $certPassword);
     }
 
-    private function readCertificate(string $content, string $password): Certificate
+    protected function readCertificate(string $content, string $password): Certificate
     {
         try {
             return Certificate::readPfx($content, $password);
