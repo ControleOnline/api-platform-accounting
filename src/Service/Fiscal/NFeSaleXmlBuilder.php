@@ -327,7 +327,7 @@ final class NFeSaleXmlBuilder
             $std = new \stdClass();
             $std->CNPJ = (string) ($sale['intermediary']['CNPJ'] ?? self::MERCADO_LIVRE_CNPJ);
             $std->idCadIntTran = mb_substr((string) ($sale['intermediary']['idCadIntTran'] ?? ''), 0, 60);
-            $make->taginfIntermed($std);
+            $make->tagIntermed($std);
         }
 
         if (!empty($sale['infCpl'])) {
