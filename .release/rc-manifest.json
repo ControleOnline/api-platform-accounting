@@ -1,14 +1,15 @@
 {
-  "version": "1.0.4",
+  "version": "1.0.8",
   "rc": 1,
-  "branch": "rc/1.0.4-rc.1",
-  "baseMaster": "2a5be9cb2ce6c4dc2961270ad8189c60677d2b7b",
-  "baseTag": "v1.0.3",
+  "branch": "rc/1.0.8-rc.1",
+  "baseMaster": "0402137083947d9e1b5bb24276035e3a7947ec24",
+  "baseTag": "v1.0.7",
   "tasks": [
-    1790
+    60
   ],
+  "taskRepository": "ControleOnline/api-platform-accounting",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-accounting": "e3a4d799042a661eae485623716d7538a103b627"
+    "ControleOnline/api-platform-accounting": "c0273719d5dd8a6f559403efd2279957942847ea"
   }
 }
