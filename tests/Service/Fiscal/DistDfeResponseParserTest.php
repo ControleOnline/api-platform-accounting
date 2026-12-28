@@ -56,4 +56,18 @@ class DistDfeResponseParserTest extends TestCase
         $this->expectException(\RuntimeException::class);
         (new DistDfeResponseParser())->parse('not xml');
     }
+
+    public function testRecipientCnpjSeparatesPurchasesFromCarrierCopies(): void
+    {
+        $xml = '<nfeProc><NFe><infNFe><emit><CNPJ>11111111000111</CNPJ></emit><dest><CNPJ>51441110000120</CNPJ></dest>'
+            . '<transp><transporta><CNPJ>22222222000122</CNPJ></transporta></transp></infNFe></NFe></nfeProc>';
+        self::assertSame('51441110000120', DistDfeResponseParser::recipientCnpj($xml));
+        self::assertNull(DistDfeResponseParser::recipientCnpj('<nfeProc><dest><CPF>12345678901</CPF></dest></nfeProc>'));
+    }
+
+    public function testEventAnswerStatus(): void
+    {
+        $answer = '<retEnvEvento><cStat>128</cStat><xMotivo>Lote processado</xMotivo><retEvento><infEvento><cStat>573</cStat></infEvento></retEvento></retEnvEvento>';
+        self::assertSame('573', (new DistDfeResponseParser())->parse($answer)['eventStatus']);
+    }
 }

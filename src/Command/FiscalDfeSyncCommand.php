@@ -64,7 +64,7 @@ class FiscalDfeSyncCommand extends DefaultCommand
             $dryRun,
         );
         $this->output->writeln(sprintf('SEFAZ: %s | lotes %d | NSU %d de %d%s', $report['status'], $report['batches'], $report['lastNsu'], $report['maxNsu'], $dryRun ? ' | DRY-RUN' : ''));
-        $this->output->writeln(sprintf('NF-e completas: %d | resumos: %d | ciência: %d | baixadas após ciência: %d', count($report['imported']), count($report['summaries']), count($report['acknowledged']), count($report['fetched'])));
+        $this->output->writeln(sprintf('NF-e de compra: %d | outras (não destinatário): %d | resumos: %d | ciência: %d | baixadas após ciência: %d', count($report['imported']), $report['notRecipient'], count($report['summaries']), count($report['acknowledged']), count($report['fetched'])));
         foreach ($report['errors'] as $error) {
             $this->output->writeln('<comment>' . $error . '</comment>');
         }

@@ -19,6 +19,8 @@ use Symfony\Component\HttpKernel\KernelInterface;
 class PurchaseInvoiceDistributionService extends NFePHP
 {
     public const LAST_NSU_KEY = 'receita-federal-dfe-last-nsu';
+    /** SEFAZ asks 1 h between queries once there is nothing new (137) or after "consumo indevido" (656). */
+    public const NEXT_ALLOWED_KEY = 'receita-federal-dfe-next-allowed';
     private const ACKNOWLEDGE_EVENT = 210210; // Ciência da Operação
 
     public function __construct(
@@ -36,27 +38,46 @@ class PurchaseInvoiceDistributionService extends NFePHP
      */
     public function sync(People $company, int $maxBatches, bool $acknowledge, bool $dryRun): array
     {
-        $tools = $this->tools($company);
         $lastNsu = (int) ($this->configValue($company, self::LAST_NSU_KEY) ?: 0);
-        $report = ['batches' => 0, 'imported' => [], 'summaries' => [], 'acknowledged' => [], 'fetched' => [], 'lastNsu' => $lastNsu, 'maxNsu' => 0, 'status' => '', 'errors' => []];
+        $report = ['batches' => 0, 'imported' => [], 'summaries' => [], 'acknowledged' => [], 'fetched' => [], 'notRecipient' => 0, 'lastNsu' => $lastNsu, 'maxNsu' => 0, 'status' => '', 'errors' => []];
+        $nextAllowed = (int) ($this->configValue($company, self::NEXT_ALLOWED_KEY) ?: 0);
+        if ($nextAllowed > time()) {
+            $report['status'] = 'aguardando a SEFAZ até ' . date(DATE_ATOM, $nextAllowed);
+
+            return $report;
+        }
+        $tools = $this->tools($company);
+        $cnpj = $this->companyCnpj($company);
 
         while ($report['batches'] < $maxBatches) {
             $answer = $this->parser->parse($tools->sefazDistDFe($lastNsu));
             $report['batches']++;
             $report['status'] = $answer['cStat'] . ' - ' . $answer['xMotivo'];
             $report['maxNsu'] = $answer['maxNSU'];
+            if (in_array($answer['cStat'], ['137', '656'], true)) {
+                // Nothing new, or "consumo indevido": wait 1 h as SEFAZ asks (not an error).
+                if (!$dryRun) {
+                    $this->saveConfig($company, self::NEXT_ALLOWED_KEY, (string) (time() + 3600));
+                }
+                break;
+            }
             if ($answer['cStat'] !== '138') {
-                break; // 137 = nothing new (SEFAZ asks to wait 1 h); anything else is an error to read.
+                $report['errors'][] = 'SEFAZ: ' . $report['status'];
+                break;
             }
-            foreach ($answer['docs'] as $doc) {
-                $this->handleDocument($company, $doc, $dryRun, $report);
-            }
-            $lastNsu = $answer['ultNSU'];
+            // Cursor first (never back to 0): a failure in one document does not query the page again.
+            $lastNsu = max($lastNsu, $answer['ultNSU']);
             $report['lastNsu'] = $lastNsu;
             if (!$dryRun) {
-                $this->saveLastNsu($company, $lastNsu);
+                $this->saveConfig($company, self::LAST_NSU_KEY, (string) $lastNsu);
+            }
+            foreach ($answer['docs'] as $doc) {
+                $this->handleDocument($company, $cnpj, $doc, $dryRun, $report);
             }
             if ($lastNsu >= $answer['maxNSU']) {
+                if (!$dryRun) {
+                    $this->saveConfig($company, self::NEXT_ALLOWED_KEY, (string) (time() + 3600));
+                }
                 break;
             }
         }
@@ -70,13 +91,18 @@ class PurchaseInvoiceDistributionService extends NFePHP
         return $report;
     }
 
-    private function handleDocument(People $company, array $doc, bool $dryRun, array &$report): void
+    private function handleDocument(People $company, string $cnpj, array $doc, bool $dryRun, array &$report): void
     {
         $kind = DistDfeResponseParser::kind($doc['schema']);
         if ($kind === 'summary' && $doc['key']) {
             $report['summaries'][] = $doc['key'];
         }
         if ($kind !== 'nfe') {
+            return;
+        }
+        // Only purchases: notes where the company is the recipient (not only the carrier or an authorized reader).
+        if (DistDfeResponseParser::recipientCnpj($doc['xml']) !== $cnpj) {
+            $report['notRecipient']++;
             return;
         }
         $report['imported'][] = (string) $doc['key'];
@@ -93,7 +119,12 @@ class PurchaseInvoiceDistributionService extends NFePHP
     private function acknowledgeAndFetch(People $company, $tools, string $key, array &$report): void
     {
         try {
-            $tools->sefazManifesta($key, self::ACKNOWLEDGE_EVENT);
+            $answer = $this->parser->parse($tools->sefazManifesta($key, self::ACKNOWLEDGE_EVENT));
+            // 135 = registered; 573 = already registered before: both let the full XML be downloaded.
+            if (!in_array($answer['eventStatus'], ['135', '573'], true)) {
+                $report['errors'][] = sprintf('%s: ciência recusada (%s)', $key, $answer['eventStatus'] ?: $answer['cStat']);
+                return;
+            }
             $report['acknowledged'][] = $key;
             $answer = $this->parser->parse($tools->sefazDistDFe(0, 0, $key));
             foreach ($answer['docs'] as $doc) {
@@ -107,9 +138,14 @@ class PurchaseInvoiceDistributionService extends NFePHP
         }
     }
 
+    private function companyCnpj(People $company): string
+    {
+        return str_pad((string) preg_replace('/\D+/', '', (string) $company->getOneDocument()?->getDocument()), 14, '0', STR_PAD_LEFT);
+    }
+
     private function tools(People $company): \NFePHP\NFe\Tools
     {
-        $cnpj = str_pad((string) preg_replace('/\D+/', '', (string) $company->getOneDocument()?->getDocument()), 14, '0', STR_PAD_LEFT);
+        $cnpj = $this->companyCnpj($company);
         $address = $company->getAddress()[0] ?? null;
         $uf = $address?->getStreet()?->getDistrict()?->getCity()?->getState()?->getUf() ?: 'SP';
         $filePath = $this->configValue($company, 'receita-federal-certificate-file');
@@ -132,13 +168,13 @@ class PurchaseInvoiceDistributionService extends NFePHP
         return $tools;
     }
 
-    private function saveLastNsu(People $company, int $nsu): void
+    private function saveConfig(People $company, string $key, string $value): void
     {
-        $config = $this->manager->getRepository(Config::class)->findOneBy(['people' => $company, 'configKey' => self::LAST_NSU_KEY]);
+        $config = $this->manager->getRepository(Config::class)->findOneBy(['people' => $company, 'configKey' => $key]);
         if (!$config instanceof Config) {
-            $config = (new Config())->setPeople($company)->setConfigKey(self::LAST_NSU_KEY)->setVisibility('private');
+            $config = (new Config())->setPeople($company)->setConfigKey($key)->setVisibility('private');
         }
-        $config->setConfigValue((string) $nsu);
+        $config->setConfigValue($value);
         $this->manager->persist($config);
         $this->manager->flush();
     }

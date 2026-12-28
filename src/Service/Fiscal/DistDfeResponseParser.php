@@ -42,6 +42,8 @@ class DistDfeResponseParser
             'xMotivo' => $text('xMotivo'),
             'ultNSU' => (int) $text('ultNSU'),
             'maxNSU' => (int) $text('maxNSU'),
+            // Event answer (manifestação): status of the event itself, inside retEvento/infEvento.
+            'eventStatus' => trim((string) ($dom->getElementsByTagName('infEvento')->item(0)?->getElementsByTagName('cStat')->item(0)?->textContent ?? '')),
             'docs' => $docs,
         ];
     }
@@ -54,6 +56,16 @@ class DistDfeResponseParser
             str_starts_with($schema, 'resNFe') => 'summary',
             default => 'event',
         };
+    }
+
+    /** CNPJ of the recipient (dest) of a full NF-e; null when there is none (e.g. a CPF). */
+    public static function recipientCnpj(string $xml): ?string
+    {
+        if (preg_match('/<dest>.*?<CNPJ>(\d{14})<\/CNPJ>/s', $xml, $match)) {
+            return $match[1];
+        }
+
+        return null;
     }
 
     public static function accessKey(string $xml): ?string
