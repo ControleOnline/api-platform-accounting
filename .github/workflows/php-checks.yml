@@ -47,3 +47,5 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/NFeSaleXmlBuilderTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/DistDfeResponseParserTest.php
+          /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemParserTest.php
+          /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemMatchRulesTest.php

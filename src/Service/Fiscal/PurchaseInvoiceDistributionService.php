@@ -29,6 +29,7 @@ class PurchaseInvoiceDistributionService extends NFePHP
         KernelInterface $appKernel,
         private InvoiceTaxImportProcessor $importer,
         private DistDfeResponseParser $parser,
+        private PurchaseItemService $items,
     ) {
         parent::__construct($manager, $security, $appKernel);
     }
@@ -110,7 +111,7 @@ class PurchaseInvoiceDistributionService extends NFePHP
             return;
         }
         try {
-            $this->importer->importXmlContent($company, sprintf('nfe-%s.xml', $doc['key'] ?: $doc['nsu']), $doc['xml']);
+            $this->importItems($this->importer->importXmlContent($company, sprintf('nfe-%s.xml', $doc['key'] ?: $doc['nsu']), $doc['xml']), $report);
         } catch (\Throwable $error) {
             $report['errors'][] = sprintf('%s: %s', $doc['key'] ?: $doc['nsu'], $error->getMessage());
         }
@@ -129,12 +130,25 @@ class PurchaseInvoiceDistributionService extends NFePHP
             $answer = $this->parser->parse($tools->sefazDistDFe(0, 0, $key));
             foreach ($answer['docs'] as $doc) {
                 if (DistDfeResponseParser::kind($doc['schema']) === 'nfe') {
-                    $this->importer->importXmlContent($company, sprintf('nfe-%s.xml', $key), $doc['xml']);
+                    $this->importItems($this->importer->importXmlContent($company, sprintf('nfe-%s.xml', $key), $doc['xml']), $report);
                     $report['fetched'][] = $key;
                 }
             }
         } catch (\Throwable $error) {
             $report['errors'][] = sprintf('%s: %s', $key, $error->getMessage());
+        }
+    }
+
+    /** Items of the purchase NF-e, reconciled with the products (api-platform-accounting#68). */
+    private function importItems(?\ControleOnline\Entity\InvoiceTax $invoice, array &$report): void
+    {
+        if (!$invoice) {
+            return;
+        }
+        try {
+            $this->items->syncInvoice($invoice);
+        } catch (\Throwable $error) {
+            $report['errors'][] = sprintf('%s: itens: %s', $invoice->getInvoiceKey(), $error->getMessage());
         }
     }
 
