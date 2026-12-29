@@ -24,7 +24,8 @@ final class PurchaseItemMatchRules
             if ($ncm && !empty($product['ncm']) && self::digits((string) $product['ncm']) === self::digits($ncm)) {
                 $score += self::NCM_BONUS;
             }
-            $score = round(min(1.0, $score), 3);
+            // Not capped at 1: the same name with the same NCM must still come first.
+            $score = round($score, 3);
             if ($score >= self::MIN_SCORE) {
                 $ranked[] = ['id' => (int) $product['id'], 'name' => (string) $product['name'], 'score' => $score];
             }
