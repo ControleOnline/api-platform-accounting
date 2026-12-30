@@ -12,6 +12,7 @@ final class PurchaseItemParserTest extends TestCase
         $parsed = (new PurchaseItemParser())->parse(self::xml());
 
         self::assertSame(['document' => '12345678000190', 'name' => 'Fornecedor LTDA'], $parsed['supplier']);
+        self::assertSame('2024-01-15 10:30:00', $parsed['issuedAt']);
         self::assertCount(2, $parsed['items']);
         $first = $parsed['items'][0];
         self::assertSame(1, $first['itemNumber']);
@@ -41,6 +42,16 @@ final class PurchaseItemParserTest extends TestCase
         self::assertNull(PurchaseItemParser::validGtin(''));
     }
 
+    public function testIssuedAt(): void
+    {
+        self::assertSame('2024-01-15 10:30:00', PurchaseItemParser::issuedAt('2024-01-15T10:30:00-03:00'));
+        // NF-e 2.00 carries only the day.
+        self::assertSame('2010-05-03 00:00:00', PurchaseItemParser::issuedAt('2010-05-03'));
+        self::assertNull(PurchaseItemParser::issuedAt(''));
+        self::assertNull(PurchaseItemParser::issuedAt('2024-02-31T10:00:00-03:00'));
+        self::assertNull(PurchaseItemParser::issuedAt('ontem'));
+    }
+
     public function testUnitCostWithoutQuantity(): void
     {
         self::assertNull(PurchaseItemParser::unitCost(['quantity' => '0', 'total' => '10', 'discount' => '0']));
@@ -55,6 +66,7 @@ final class PurchaseItemParserTest extends TestCase
     private static function xml(): string
     {
         return '<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe><infNFe Id="NFe35240112345678000190550010000001231000001234" versao="4.00">'
+            . '<ide><nNF>123</nNF><dhEmi>2024-01-15T10:30:00-03:00</dhEmi></ide>'
             . '<emit><CNPJ>12345678000190</CNPJ><xNome>Fornecedor LTDA</xNome></emit>'
             . '<dest><CNPJ>99888777000166</CNPJ><xNome>Empresa</xNome></dest>'
             . '<det nItem="1"><prod><cProd>ABC-1</cProd><cEAN>7891000315507</cEAN><xProd>Capacete Kapbom Preto</xProd><NCM>65061000</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>3.0000</qCom><vUnCom>20.0000000000</vUnCom><vProd>60.00</vProd><cEANTrib>7891000315507</cEANTrib><vDesc>6.00</vDesc></prod><imposto/></det>'

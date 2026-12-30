@@ -51,6 +51,47 @@ final class PurchaseItemMatchRules
         );
     }
 
+    /**
+     * Rule 2 confirms by itself only when the barcode points to exactly one product of the company
+     * (api-platform-accounting#71); a barcode shared by two products stays a suggestion.
+     *
+     * @param list<array{id:int,source:string}> $suggestions
+     */
+    public static function uniqueEanProduct(array $suggestions): ?int
+    {
+        $ids = array_values(array_unique(array_map(
+            static fn (array $s): int => (int) $s['id'],
+            array_filter($suggestions, static fn (array $s): bool => ($s['source'] ?? '') === 'ean')
+        )));
+
+        return count($ids) === 1 ? $ids[0] : null;
+    }
+
+    /** Comment written on each purchase order line, so a later sync knows which NF-e items are already in the order. */
+    public static function lineComment(int $itemNumber, string $supplierCode, string $description): string
+    {
+        return mb_substr(sprintf('NF-e item %d: %s %s', $itemNumber, $supplierCode, $description), 0, 255);
+    }
+
+    public static function lineItemNumber(?string $comment): ?int
+    {
+        return preg_match('/^NF-e item (\d+):/', (string) $comment, $match) === 1 ? (int) $match[1] : null;
+    }
+
+    /**
+     * Confirmed NF-e items not yet in the purchase order.
+     *
+     * @param list<int> $confirmedItemNumbers
+     * @param list<?string> $orderLineComments
+     * @return list<int>
+     */
+    public static function itemsMissingFromOrder(array $confirmedItemNumbers, array $orderLineComments): array
+    {
+        $inOrder = array_filter(array_map([self::class, 'lineItemNumber'], $orderLineComments), static fn (?int $n): bool => $n !== null);
+
+        return array_values(array_diff($confirmedItemNumbers, $inOrder));
+    }
+
     /** Share of words in common (Dice over normalized words of 2+ characters). */
     public static function similarity(string $a, string $b): float
     {

@@ -20,12 +20,16 @@ use Doctrine\ORM\EntityManagerInterface;
  *
  * Order of the match:
  *  1. product_people (supplier + cProd) already exists: linked automatically, cost updated;
- *  2. a valid cEAN equals a product barcode: strong suggestion, confirmed with one click;
+ *  2. a valid cEAN equals the barcode of exactly one product: linked automatically (#71); a barcode shared by two
+ *     products is a strong suggestion, confirmed with one click;
  *  3. similar name/NCM (NCM from extra_data Fiscal/ncm): list of candidates;
  *  4. no candidate: "pending", to be linked to a product or turned into a new product.
  * Only a confirmed item feeds the cost (product_people.cost_price), and confirming writes the product_people,
- * so the next NF-e of that supplier comes reconciled. When every item of a NF-e is confirmed it becomes a purchase
- * order (provider = supplier, client = company) linked by order_invoice_tax: closed when received, open otherwise.
+ * so the next NF-e of that supplier comes reconciled. As soon as a NF-e has a confirmed item it becomes a purchase
+ * order (provider = supplier, client = company, dated at the NF-e issue date) linked by order_invoice_tax, holding the
+ * confirmed items at the net unit cost paid; items confirmed later are appended (#71). Items without a product stay
+ * pending in invoice_tax_item (with the price paid) and no product is created without a human. The order is closed
+ * (stock in) only when received and every item is confirmed; open otherwise.
  */
 class PurchaseItemService
 {
@@ -85,7 +89,7 @@ class PurchaseItemService
         }
         $this->manager->flush();
 
-        if ($report['items'] > 0 && $report['confirmed'] === $report['items']) {
+        if ($report['confirmed'] > 0) {
             $report['order'] = $this->ensurePurchaseOrder($invoice, false)?->getId();
         }
 
@@ -122,6 +126,17 @@ class PurchaseItemService
         }
 
         $item->setSuggestions($this->suggestions($item));
+
+        // 2. The barcode points to a single product of the company.
+        $eanProductId = PurchaseItemMatchRules::uniqueEanProduct($item->getSuggestions());
+        $eanProduct = $eanProductId ? $this->manager->getRepository(Product::class)->find($eanProductId) : null;
+        if ($eanProduct instanceof Product) {
+            $this->upsertSupplierCost($item, $eanProduct);
+            $this->markConfirmed($item, $eanProduct, 'ean');
+
+            return;
+        }
+
         $first = $item->getSuggestions()[0] ?? null;
         $item->setProduct(null)
             ->setMatchStatus($first ? InvoiceTaxItem::SUGGESTED : InvoiceTaxItem::PENDING)
@@ -221,8 +236,9 @@ class PurchaseItemService
 
         $order = null;
         $invoice = $item->getInvoiceTax();
-        if ($invoice instanceof InvoiceTax && $this->allConfirmed($invoice)) {
-            $order = $this->ensurePurchaseOrder($invoice, $received);
+        if ($invoice instanceof InvoiceTax) {
+            // Stock comes in only when the whole NF-e is reconciled.
+            $order = $this->ensurePurchaseOrder($invoice, $received && $this->allConfirmed($invoice));
         }
 
         return ['item' => (int) $item->getId(), 'product' => (int) $product->getId(), 'status' => $item->getMatchStatus(), 'order' => $order?->getId()];
@@ -236,46 +252,57 @@ class PurchaseItemService
     }
 
     /**
-     * Purchase order of the NF-e (one per NF-e, found again through order_invoice_tax). Closed (stock in) when
-     * received; open (quote) otherwise. A later call with $received closes an open one.
+     * Purchase order of the NF-e (one per NF-e, found again through order_invoice_tax), dated at the NF-e issue date,
+     * with one line per confirmed item at the net unit cost paid. Confirmed items not yet in the order are appended.
+     * Closed (stock in) when received; open (quote) otherwise. A later call with $received closes an open one.
      */
     public function ensurePurchaseOrder(InvoiceTax $invoice, bool $received): ?Order
     {
         $closed = $this->statusService->discoveryStatus('closed', 'delivered', 'order');
-        foreach ($this->manager->getRepository(OrderInvoiceTax::class)->findBy(['invoiceTax' => $invoice]) as $link) {
-            $order = $link->getOrder();
-            if ($order instanceof Order && $order->getOrderType() === Order::ORDER_TYPE_PURCHASE) {
-                if ($received && $order->getStatus()?->getRealStatus() !== 'closed') {
-                    $order->setStatus($closed);
-                    $order->setAlterDate(new \DateTime());
-                    $this->manager->flush();
-                }
-
-                return $order;
-            }
-        }
-
         $items = $this->manager->getRepository(InvoiceTaxItem::class)->findBy(['invoiceTax' => $invoice], ['itemNumber' => 'ASC']);
-        if ($items === []) {
-            return null;
-        }
-        $now = new \DateTime();
-        $order = new Order();
-        $order->setStatus($received ? $closed : $this->statusService->discoveryStatus('open', 'open', 'order'));
-        $order->setProvider($invoice->getProvider());
-        $order->setClient($invoice->getCompany());
-        $order->setPayer($invoice->getCompany());
-        $order->setOrderType(Order::ORDER_TYPE_PURCHASE);
-        $order->setApp(self::ORDER_APP);
-        $order->setOrderDate($now);
-        $order->setAlterDate($now);
-        $order->setComments(sprintf('Compra pela NF-e %s (chave %s).', $invoice->getInvoiceNumber(), $invoice->getInvoiceKey()));
-        $order->addOtherInformations('purchase_invoice', ['invoice_tax_id' => $invoice->getId(), 'invoice_key' => $invoice->getInvoiceKey()]);
-        $this->manager->persist($order);
+        $confirmed = array_values(array_filter($items, static fn (InvoiceTaxItem $item): bool => $item->isConfirmed() && $item->getProduct() instanceof Product));
 
-        $productStatus = $this->statusService->discoveryStatus('open', 'open', 'order_product');
-        $total = 0.0;
-        foreach ($items as $item) {
+        $order = $this->purchaseOrderOf($invoice);
+        if (!$order instanceof Order) {
+            if ($confirmed === []) {
+                return null;
+            }
+            $order = new Order();
+            $order->setStatus($received ? $closed : $this->statusService->discoveryStatus('open', 'open', 'order'));
+            $order->setProvider($invoice->getProvider());
+            $order->setClient($invoice->getCompany());
+            $order->setPayer($invoice->getCompany());
+            $order->setOrderType(Order::ORDER_TYPE_PURCHASE);
+            $order->setApp(self::ORDER_APP);
+            $order->setOrderDate($this->issuedAt($invoice) ?? new \DateTime());
+            $order->setAlterDate(new \DateTime());
+            $order->setPrice(0);
+            $order->addOtherInformations('purchase_invoice', ['invoice_tax_id' => $invoice->getId(), 'invoice_key' => $invoice->getInvoiceKey()]);
+            $this->manager->persist($order);
+
+            $link = new OrderInvoiceTax();
+            $link->setOrder($order);
+            $link->setInvoiceTax($invoice);
+            $link->setInvoiceType(self::NFE_MODEL);
+            $link->setIssuer($invoice->getProvider());
+            $this->manager->persist($link);
+            $this->manager->flush();
+        } elseif ($received && $order->getStatus()?->getRealStatus() !== 'closed') {
+            $order->setStatus($closed);
+            $order->setAlterDate(new \DateTime());
+        }
+
+        $existing = $this->db()->fetchFirstColumn('SELECT comment FROM order_product WHERE order_id = ?', [(int) $order->getId()]);
+        $missing = PurchaseItemMatchRules::itemsMissingFromOrder(
+            array_map(static fn (InvoiceTaxItem $item): int => $item->getItemNumber(), $confirmed),
+            $existing
+        );
+        $productStatus = $missing !== [] ? $this->statusService->discoveryStatus('open', 'open', 'order_product') : null;
+        $total = (float) $order->getPrice();
+        foreach ($confirmed as $item) {
+            if (!in_array($item->getItemNumber(), $missing, true)) {
+                continue;
+            }
             $cost = (float) ($item->getUnitCost() ?? 0);
             $quantity = (float) $item->getQuantity();
             $line = new OrderProduct();
@@ -285,7 +312,7 @@ class PurchaseItemService
             $line->setQuantity($quantity);
             $line->setPrice(round($cost, 4));
             $line->setTotal(round($cost * $quantity, 2));
-            $line->setComment(sprintf('NF-e item %d: %s %s', $item->getItemNumber(), $item->getSupplierCode(), $item->getDescription()));
+            $line->setComment(PurchaseItemMatchRules::lineComment($item->getItemNumber(), $item->getSupplierCode(), $item->getDescription()));
             if ($item->getProduct()?->getDefaultInInventory()) {
                 $line->setInInventory($item->getProduct()->getDefaultInInventory());
             }
@@ -294,16 +321,58 @@ class PurchaseItemService
             $total += round($cost * $quantity, 2);
         }
         $order->setPrice(round($total, 2));
-
-        $link = new OrderInvoiceTax();
-        $link->setOrder($order);
-        $link->setInvoiceTax($invoice);
-        $link->setInvoiceType(self::NFE_MODEL);
-        $link->setIssuer($invoice->getProvider());
-        $this->manager->persist($link);
+        $pending = count($items) - count($confirmed);
+        $order->setComments(sprintf(
+            'Compra pela NF-e %s (chave %s).%s',
+            $invoice->getInvoiceNumber(),
+            $invoice->getInvoiceKey(),
+            $pending > 0 ? sprintf(' %d de %d itens aguardando conciliação com produto.', $pending, count($items)) : ''
+        ));
         $this->manager->flush();
 
         return $order;
+    }
+
+    private function purchaseOrderOf(InvoiceTax $invoice): ?Order
+    {
+        foreach ($this->manager->getRepository(OrderInvoiceTax::class)->findBy(['invoiceTax' => $invoice]) as $link) {
+            $order = $link->getOrder();
+            if ($order instanceof Order && $order->getOrderType() === Order::ORDER_TYPE_PURCHASE) {
+                return $order;
+            }
+        }
+
+        return null;
+    }
+
+    /** NF-e issue date (ide/dhEmi) read from the stored XML; null when unreadable. */
+    private function issuedAt(InvoiceTax $invoice): ?\DateTime
+    {
+        try {
+            $issuedAt = $this->parser->parse((string) $invoice->getFile()?->getContent(true))['issuedAt'];
+        } catch (\RuntimeException) {
+            return null;
+        }
+
+        return $issuedAt ? new \DateTime($issuedAt) : null;
+    }
+
+    /**
+     * Automatic link (rule 2): supplier + cProd -> product with the cost paid, so the next NF-e comes by rule 1.
+     * Plain SQL for the same reason as rule 1 (no user in the sync command).
+     */
+    private function upsertSupplierCost(InvoiceTaxItem $item, Product $product): void
+    {
+        $supplierId = (int) $item->getSupplier()?->getId();
+        if ($supplierId <= 0 || $item->getSupplierCode() === '') {
+            return;
+        }
+        $this->db()->executeStatement(
+            "INSERT INTO product_people (product_id, people_id, role, cost_price, supplier_sku, priority, created_at, updated_at)
+             VALUES (?, ?, 'supplier', ?, ?, 1, NOW(), NOW())
+             ON DUPLICATE KEY UPDATE cost_price = VALUES(cost_price), updated_at = NOW()",
+            [(int) $product->getId(), $supplierId, $this->roundedCost($item), $item->getSupplierCode()]
+        );
     }
 
     private function saveSupplierLink(InvoiceTaxItem $item, Product $product): void
