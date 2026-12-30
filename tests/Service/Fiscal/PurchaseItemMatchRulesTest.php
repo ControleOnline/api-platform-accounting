@@ -59,4 +59,30 @@ final class PurchaseItemMatchRulesTest extends TestCase
 
         self::assertCount(PurchaseItemMatchRules::MAX_CANDIDATES, PurchaseItemMatchRules::rank('Espelho LED', null, $products));
     }
+
+    public function testEanConfirmsOnlyWhenItPointsToOneProduct(): void
+    {
+        self::assertSame(7, PurchaseItemMatchRules::uniqueEanProduct([
+            ['id' => 7, 'name' => 'Capacete', 'score' => 1.0, 'source' => 'ean'],
+            ['id' => 9, 'name' => 'Capacete preto', 'score' => 0.8, 'source' => 'name'],
+        ]));
+        self::assertNull(PurchaseItemMatchRules::uniqueEanProduct([
+            ['id' => 7, 'source' => 'ean'],
+            ['id' => 8, 'source' => 'ean'],
+        ]));
+        self::assertNull(PurchaseItemMatchRules::uniqueEanProduct([['id' => 9, 'source' => 'name']]));
+        self::assertNull(PurchaseItemMatchRules::uniqueEanProduct([]));
+    }
+
+    public function testItemsMissingFromOrderUseTheLineComment(): void
+    {
+        $comment = PurchaseItemMatchRules::lineComment(2, 'ABC-1', 'Capacete');
+
+        self::assertSame('NF-e item 2: ABC-1 Capacete', $comment);
+        self::assertSame(2, PurchaseItemMatchRules::lineItemNumber($comment));
+        self::assertNull(PurchaseItemMatchRules::lineItemNumber('frete'));
+        self::assertSame([1, 3], PurchaseItemMatchRules::itemsMissingFromOrder([1, 2, 3], [$comment, null, 'outro']));
+        self::assertSame([], PurchaseItemMatchRules::itemsMissingFromOrder([2], [$comment]));
+        self::assertSame(255, mb_strlen(PurchaseItemMatchRules::lineComment(1, 'X', str_repeat('a', 300))));
+    }
 }

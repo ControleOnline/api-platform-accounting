@@ -8,7 +8,7 @@ namespace ControleOnline\Service\Fiscal;
 class PurchaseItemParser
 {
     /**
-     * @return array{supplier:array{document:string,name:string},items:list<array{itemNumber:int,supplierCode:string,ean:?string,description:string,ncm:?string,cfop:?string,unit:?string,quantity:string,unitPrice:string,total:string,discount:string}>}
+     * @return array{supplier:array{document:string,name:string},issuedAt:?string,items:list<array{itemNumber:int,supplierCode:string,ean:?string,description:string,ncm:?string,cfop:?string,unit:?string,quantity:string,unitPrice:string,total:string,discount:string}>}
      */
     public function parse(string $xml): array
     {
@@ -26,6 +26,9 @@ class PurchaseItemParser
             'document' => self::digits(self::childText($emit, 'CNPJ') ?: self::childText($emit, 'CPF')),
             'name' => self::childText($emit, 'xNome'),
         ];
+
+        $ide = $dom->getElementsByTagName('ide')->item(0);
+        $issuedAt = self::issuedAt(self::childText($ide, 'dhEmi') ?: self::childText($ide, 'dEmi'));
 
         $items = [];
         foreach ($dom->getElementsByTagName('det') as $det) {
@@ -48,7 +51,25 @@ class PurchaseItemParser
             ];
         }
 
-        return ['supplier' => $supplier, 'items' => $items];
+        return ['supplier' => $supplier, 'issuedAt' => $issuedAt, 'items' => $items];
+    }
+
+    /**
+     * Issue date of the NF-e (dhEmi in 3.10/4.00, dEmi in 2.00) as "Y-m-d H:i:s" in the issuer's local time,
+     * which is the date the purchase order takes (api-platform-accounting#71). Null when absent or unreadable.
+     */
+    public static function issuedAt(string $value): ?string
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return null;
+        }
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}))?/', $value, $match) !== 1) {
+            return null;
+        }
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $match[1] . ' ' . ($match[2] ?? '00:00:00'));
+
+        return $date instanceof \DateTimeImmutable && $date->format('Y-m-d') === $match[1] ? $date->format('Y-m-d H:i:s') : null;
     }
 
     /** GTIN-8/12/13/14 with a valid check digit; "SEM GTIN", zeros and bad digits give null. */
