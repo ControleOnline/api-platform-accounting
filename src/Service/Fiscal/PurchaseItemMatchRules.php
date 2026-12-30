@@ -35,6 +35,22 @@ final class PurchaseItemMatchRules
         return array_slice($ranked, 0, self::MAX_CANDIDATES);
     }
 
+    /**
+     * Adds the NCM to each candidate row. The product table has no NCM column, so the caller loads it from
+     * extra_data (context "Fiscal", field "ncm") and passes it here as product id => ncm.
+     *
+     * @param list<array{id:int|string,name:string}> $products
+     * @param array<int, string> $ncmByProduct
+     * @return list<array{id:int|string,name:string,ncm:?string}>
+     */
+    public static function withNcm(array $products, array $ncmByProduct): array
+    {
+        return array_map(
+            static fn (array $product): array => $product + ['ncm' => $ncmByProduct[(int) $product['id']] ?? null],
+            $products
+        );
+    }
+
     /** Share of words in common (Dice over normalized words of 2+ characters). */
     public static function similarity(string $a, string $b): float
     {

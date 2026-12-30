@@ -29,6 +29,19 @@ final class PurchaseItemMatchRulesTest extends TestCase
         self::assertSame(2, $ranked[0]['id']);
     }
 
+    /** Production path: rows from the product table carry only id/name; the NCM comes from extra_data Fiscal/ncm. */
+    public function testNcmLoadedFromExtraDataReachesTheBonus(): void
+    {
+        $rows = [['id' => '1', 'name' => 'Hub USB'], ['id' => '2', 'name' => 'Hub USB']];
+        $withNcm = PurchaseItemMatchRules::withNcm($rows, [2 => '84733049']);
+
+        self::assertNull($withNcm[0]['ncm']);
+        self::assertSame('84733049', $withNcm[1]['ncm']);
+        self::assertSame([2, 1], array_column(PurchaseItemMatchRules::rank('Hub USB', '8473.30.49', $withNcm), 'id'));
+        // Without the extra_data lookup there is no bonus and the tie stays by id.
+        self::assertSame([1, 2], array_column(PurchaseItemMatchRules::rank('Hub USB', '8473.30.49', $rows), 'id'));
+    }
+
     public function testAccentsAndCaseAreIgnored(): void
     {
         self::assertSame(1.0, PurchaseItemMatchRules::similarity('Caixa de INSPEÇÃO', 'caixa de inspecao'));
