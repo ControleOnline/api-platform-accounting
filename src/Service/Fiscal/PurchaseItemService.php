@@ -21,7 +21,7 @@ use Doctrine\ORM\EntityManagerInterface;
  * Order of the match:
  *  1. product_people (supplier + cProd) already exists: linked automatically, cost updated;
  *  2. a valid cEAN equals a product barcode: strong suggestion, confirmed with one click;
- *  3. similar name: list of candidates;
+ *  3. similar name/NCM (NCM from extra_data Fiscal/ncm): list of candidates;
  *  4. no candidate: "pending", to be linked to a product or turned into a new product.
  * Only a confirmed item feeds the cost (product_people.cost_price), and confirming writes the product_people,
  * so the next NF-e of that supplier comes reconciled. When every item of a NF-e is confirmed it becomes a purchase
@@ -151,12 +151,44 @@ class PurchaseItemService
                 "SELECT p.id, p.product AS name FROM product p WHERE p.company_id = ? AND p.active = 1 AND ($where) LIMIT 300",
                 array_merge([$companyId], array_map(static fn (string $word): string => '%' . $word . '%', $words))
             );
+            $rows = PurchaseItemMatchRules::withNcm($rows, $this->productNcms(array_column($rows, 'id')));
             foreach (PurchaseItemMatchRules::rank($item->getDescription(), $item->getNcm(), $rows) as $candidate) {
                 $found[$candidate['id']] ??= $candidate + ['source' => 'name'];
             }
         }
 
         return array_slice(array_values($found), 0, PurchaseItemMatchRules::MAX_CANDIDATES);
+    }
+
+    /**
+     * NCM of the candidate products: product id => ncm. The product has no NCM column; it lives in extra_data
+     * (context "Fiscal", entity "Product", field "ncm"), as written by api-platform-integration ProductNcmService (#611).
+     *
+     * @param list<int|string> $productIds
+     * @return array<int, string>
+     */
+    private function productNcms(array $productIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $productIds)));
+        if ($ids === []) {
+            return [];
+        }
+        $rows = $this->db()->fetchAllAssociative(
+            sprintf(
+                "SELECT de.entity_id AS product_id, de.data_value AS ncm FROM extra_data de
+                 JOIN extra_fields ef ON ef.id = de.extra_fields_id
+                 WHERE ef.context = 'Fiscal' AND ef.field_name = 'ncm' AND de.entity_name = 'Product'
+                   AND de.data_value <> '' AND de.entity_id IN (%s)",
+                implode(',', array_fill(0, count($ids), '?'))
+            ),
+            $ids
+        );
+        $ncms = [];
+        foreach ($rows as $row) {
+            $ncms[(int) $row['product_id']] = (string) $row['ncm'];
+        }
+
+        return $ncms;
     }
 
     /**
@@ -280,11 +312,18 @@ class PurchaseItemService
         if (!$supplier instanceof People) {
             return;
         }
-        $link = $this->manager->getRepository(ProductPeople::class)->findOneBy(['product' => $product, 'people' => $supplier, 'role' => 'supplier']);
+        // One link per supplier code: the same supplier may sell the product under two cProd (e.g. different
+        // packages), and overwriting the code would make rule 1 miss the other one. A link without a code is reused.
+        $repository = $this->manager->getRepository(ProductPeople::class);
+        $criteria = ['product' => $product, 'people' => $supplier, 'role' => 'supplier'];
+        $code = $item->getSupplierCode();
+        $link = $code !== ''
+            ? ($repository->findOneBy($criteria + ['supplierSku' => $code]) ?? $repository->findOneBy($criteria + ['supplierSku' => null]))
+            : $repository->findOneBy($criteria);
         if (!$link instanceof ProductPeople) {
             $link = (new ProductPeople())->setProduct($product)->setPeople($supplier)->setRole('supplier');
         }
-        $link->setSupplierSku($item->getSupplierCode() ?: $link->getSupplierSku());
+        $link->setSupplierSku($code !== '' ? $code : $link->getSupplierSku());
         $link->setCostPrice($this->roundedCost($item));
         $this->manager->persist($link);
     }
