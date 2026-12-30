@@ -1,7 +1,7 @@
 ## Ponto de entrada
 
 - A documentação funcional e de regras deste módulo vive na wiki do próprio repositório e na wiki principal da API.
-- Regras transversais de qualidade, modularização e limites de componente vivem em `https://github.com/ControleOnline/agents-mcp/blob/master/skills/shared/code-quality.md`.
+- Regras transversais de qualidade, modularização e limites de componente vivem em `https://github.com/ControleOnline/agents-brain-community/blob/master/skills/shared/code-quality.md`.
 - Quando houver detalhe específico de implementação, prefira comentar no código em inglês perto da regra.
 - Este arquivo deve ficar curto e servir apenas como ponte para as fontes oficiais.
 
