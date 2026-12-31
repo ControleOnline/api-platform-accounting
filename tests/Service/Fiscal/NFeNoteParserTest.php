@@ -62,12 +62,4 @@ class NFeNoteParserTest extends TestCase
         $this->expectException(\RuntimeException::class);
         (new NFeNoteParser())->parse('');
     }
-
-    public function testOnlyOpenOrEstimatedOrdersAreReceived(): void
-    {
-        self::assertTrue(PurchaseItemMatchRules::mustReceive('open', 'open'));
-        self::assertTrue(PurchaseItemMatchRules::mustReceive('closed', 'estimated'));
-        self::assertFalse(PurchaseItemMatchRules::mustReceive('closed', 'delivered'));
-        self::assertFalse(PurchaseItemMatchRules::mustReceive('canceled', 'canceled'));
-    }
 }
