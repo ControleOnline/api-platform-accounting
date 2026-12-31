@@ -9,9 +9,9 @@ final class DfeAutomationRulesTest extends TestCase
 {
     public function testDefaultsFollowTheCertificate(): void
     {
-        self::assertSame('manifest', DfeAutomationRules::autoMode(null, null, null, true));
+        self::assertSame('sync', DfeAutomationRules::autoMode(null, null, null, true));
         self::assertSame('', DfeAutomationRules::autoMode(null, null, null, false));
-        self::assertSame('manifest', DfeAutomationRules::autoMode('', '', '', true));
+        self::assertSame('sync', DfeAutomationRules::autoMode('', '', '', true));
     }
 
     public function testExplicitSettingsWin(): void
@@ -20,6 +20,9 @@ final class DfeAutomationRulesTest extends TestCase
         self::assertSame('sync', DfeAutomationRules::autoMode('1', '0', 'manifest', true));
         self::assertSame('manifest', DfeAutomationRules::autoMode('1', '1', 'sync', true));
         self::assertSame('sync', DfeAutomationRules::autoMode(null, '0', null, true));
+        self::assertSame('manifest', DfeAutomationRules::autoMode(null, '1', null, true));
+        self::assertSame('sync', DfeAutomationRules::autoMode(null, '0', 'manifest', true));
+        self::assertSame('sync', DfeAutomationRules::autoMode('1', null, null, true));
     }
 
     public function testOlderSettingKeepsWorking(): void

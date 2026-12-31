@@ -13,8 +13,8 @@ class DfeAutomationRules
 
     /**
      * Routine mode of a company: '' = off, 'sync' = download only, 'manifest' = download and Ciência.
-     * The two on/off settings win; empty falls back to the older single setting and then to the default
-     * (on, with Ciência, when the company has a digital certificate).
+     * The two on/off settings win; empty falls back to the older single setting. Download is on by default with a
+     * digital certificate; Ciência is a SEFAZ event and is only sent when the company asked for it.
      */
     public static function autoMode(?string $download, ?string $acknowledge, ?string $legacy, bool $hasCertificate): string
     {
@@ -28,7 +28,7 @@ class DfeAutomationRules
             return '';
         }
 
-        return (self::flag($acknowledge) ?? $legacy !== 'sync') ? 'manifest' : 'sync';
+        return (self::flag($acknowledge) ?? $legacy === 'manifest') ? 'manifest' : 'sync';
     }
 
     /** True only on the change into paid; a null old status means unknown (the event record avoids a second send). */
