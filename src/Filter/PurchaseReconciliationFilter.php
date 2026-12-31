@@ -21,12 +21,12 @@ final class PurchaseReconciliationFilter implements FilterInterface
         if (!$root) {
             return;
         }
-        $exists = function (string $condition, ?string $status = null) use ($queryBuilder, $queryNameGenerator, $root): string {
+        $exists = function (string $condition, string|array|null $status = null) use ($queryBuilder, $queryNameGenerator, $root): string {
             $alias = $queryNameGenerator->generateJoinAlias('purchaseItem');
             $where = sprintf('%s.invoiceTax = %s', $alias, $root);
             if ($status !== null) {
                 $parameter = $queryNameGenerator->generateParameterName('matchStatus');
-                $where .= sprintf(' AND %s.matchStatus %s :%s', $alias, $condition, $parameter);
+                $where .= sprintf(is_array($status) ? ' AND %s.matchStatus %s (:%s)' : ' AND %s.matchStatus %s :%s', $alias, $condition, $parameter);
                 $queryBuilder->setParameter($parameter, $status);
             }
 
@@ -42,11 +42,11 @@ final class PurchaseReconciliationFilter implements FilterInterface
         if (!is_string($status) || $status === '') {
             return;
         }
-        $confirmed = InvoiceTaxItem::CONFIRMED;
+        $resolved = [InvoiceTaxItem::CONFIRMED, InvoiceTaxItem::SUPPLY];
         match ($status) {
-            PurchaseReconciliationSummary::PENDING => $queryBuilder->andWhere('NOT ' . $exists('=', $confirmed)),
-            PurchaseReconciliationSummary::PARTIAL => $queryBuilder->andWhere($exists('=', $confirmed))->andWhere($exists('<>', $confirmed)),
-            PurchaseReconciliationSummary::CONFIRMED => $queryBuilder->andWhere($exists('=', $confirmed))->andWhere('NOT ' . $exists('<>', $confirmed)),
+            PurchaseReconciliationSummary::PENDING => $queryBuilder->andWhere('NOT ' . $exists('IN', $resolved)),
+            PurchaseReconciliationSummary::PARTIAL => $queryBuilder->andWhere($exists('IN', $resolved))->andWhere($exists('NOT IN', $resolved)),
+            PurchaseReconciliationSummary::CONFIRMED => $queryBuilder->andWhere($exists('IN', $resolved))->andWhere('NOT ' . $exists('NOT IN', $resolved)),
             default => $queryBuilder->andWhere('1 = 0'),
         };
     }
