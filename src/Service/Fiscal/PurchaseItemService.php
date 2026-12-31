@@ -418,7 +418,7 @@ class PurchaseItemService
     /** Open purchase order: goods not received yet; the receiving check closes it and moves the stock. */
     public function awaitingDeliveryStatus(): Status
     {
-        return $this->statusService->discoveryStatus('open', 'open', 'order');
+        return $this->statusService->discoveryStatus('open', 'waiting delivery', 'order');
     }
 
     public function purchaseOrderOf(InvoiceTax $invoice): ?Order
