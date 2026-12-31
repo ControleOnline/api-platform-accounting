@@ -8,8 +8,9 @@ use ControleOnline\Entity\People;
 use ControleOnline\Service\FileService;
 use ControleOnline\Service\StatusService;
 use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
-class InvoiceTaxImportProcessor implements ImportProcessorInterface
+class InvoiceTaxImportProcessor implements ImportProcessorInterface, ResetInterface
 {
     /** @var array<string, InvoiceTax> */
     private array $invoiceTaxesByKey = [];
@@ -21,6 +22,11 @@ class InvoiceTaxImportProcessor implements ImportProcessorInterface
         private InvoiceTaxXmlParser $xmlParser,
         private InvoiceTaxPartyResolver $partyResolver
     ) {
+    }
+
+    public function reset(): void
+    {
+        $this->invoiceTaxesByKey = [];
     }
 
     public function getType(): string

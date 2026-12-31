@@ -14,7 +14,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Lock\LockFactory;
 
-#[AsCommand(name: 'fiscal:dfe:sync', description: 'Baixa da SEFAZ (Distribuição DF-e) as NF-e emitidas contra a empresa do domínio e importa os XMLs (api-platform-accounting#66).')]
+#[AsCommand(name: 'fiscal:dfe:sync', description: 'Baixa da SEFAZ (Distribuição DF-e) as NF-e emitidas contra a empresa do domínio e grava os documentos na fila de integração (api-platform-accounting#66).')]
 class FiscalDfeSyncCommand extends DefaultCommand
 {
     public function __construct(
@@ -35,7 +35,7 @@ class FiscalDfeSyncCommand extends DefaultCommand
         $this
             ->addOption('max-batches', null, InputOption::VALUE_REQUIRED, 'Lotes de até 50 documentos por execução', '20')
             ->addOption('manifest', null, InputOption::VALUE_NONE, 'Registra Ciência da Operação nos resumos e baixa o XML completo')
-            ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só consulta: não importa, não grava o NSU, não manifesta');
+            ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só consulta: não enfileira, não grava o NSU, não manifesta');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -64,7 +64,7 @@ class FiscalDfeSyncCommand extends DefaultCommand
             $dryRun,
         );
         $this->output->writeln(sprintf('SEFAZ: %s | lotes %d | NSU %d de %d%s', $report['status'], $report['batches'], $report['lastNsu'], $report['maxNsu'], $dryRun ? ' | DRY-RUN' : ''));
-        $this->output->writeln(sprintf('NF-e de compra: %d | outras (não destinatário): %d | resumos: %d | ciência: %d | baixadas após ciência: %d', count($report['imported']), $report['notRecipient'], count($report['summaries']), count($report['acknowledged']), count($report['fetched'])));
+        $this->output->writeln(sprintf('NF-e de compra na fila: %d | outras (não destinatário): %d | resumos: %d | ciência: %d | baixadas após ciência: %d', count($report['queued']), $report['notRecipient'], count($report['summaries']), count($report['acknowledged']), count($report['fetched'])));
         foreach ($report['errors'] as $error) {
             $this->output->writeln('<comment>' . $error . '</comment>');
         }
