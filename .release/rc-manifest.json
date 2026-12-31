@@ -1,16 +1,16 @@
 {
-  "version": "1.0.16",
+  "version": "1.0.17",
   "rc": 1,
-  "branch": "rc/1.0.16-rc.1",
-  "baseMaster": "d42bc829d23bc104cb919315ce7c338771a03c3e",
-  "baseTag": "v1.0.15-rc.1",
+  "branch": "rc/1.0.17-rc.1",
+  "baseMaster": "f510606f01c2dc9ee8401f2785f60879f166942c",
+  "baseTag": "v1.0.16-rc.1",
   "tasks": [
     68
   ],
   "taskRepository": "ControleOnline/api-platform-accounting",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-accounting": "8275c62019d5c93b491d5a2508b27c6d29f9dacf"
+    "ControleOnline/api-platform-accounting": "170967311a28056d4c0852d78953f14bf21078d9"
   },
-  "validation": "NF-e de compra: configuração de download automático (ligado com certificado) e ciência automática (sim/não, padrão não); Confirmação da Operação ao pagar a fatura e Desconhecimento ao cancelar a compra, pela fila de integração (api-platform-accounting#66, PR #102)."
+  "validation": "Compra da NF-e nasce em 'aguardando entrega' (fluxo oficial de compra, PR #105) e as duplicatas recebem forma de pagamento Boleto (PR #106), destravando a confirmação de itens de notas sem pedido."
 }
