@@ -92,7 +92,7 @@ class InvoiceTaxPartyResolver
             'linkType' => $linkType,
         ]);
 
-        if ($link instanceof PeopleLink) {
+        if ($link instanceof PeopleLink || $this->hasPendingLink($company, $people, $linkType)) {
             return;
         }
 
@@ -102,6 +102,27 @@ class InvoiceTaxPartyResolver
         $link->setLinkType($linkType);
         $link->setEnabled(true);
         $this->entityManager->persist($link);
+    }
+
+    /**
+     * A link persisted earlier in the same import is not visible to findOneBy until the flush: a note whose
+     * carrier is the supplier itself asked for the same provider link twice and the flush failed on the
+     * unique key (company, people, link_type), api-platform-accounting#66.
+     */
+    private function hasPendingLink(People $company, People $people, string $linkType): bool
+    {
+        foreach ($this->entityManager->getUnitOfWork()->getScheduledEntityInsertions() as $pending) {
+            if (
+                $pending instanceof PeopleLink
+                && $pending->getCompany() === $company
+                && $pending->getPeople() === $people
+                && $pending->getLinkType() === $linkType
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function resolveAddress(People $people, array $data): ?Address
