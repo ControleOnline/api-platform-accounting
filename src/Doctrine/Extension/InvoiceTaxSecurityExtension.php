@@ -18,7 +18,7 @@ use Doctrine\ORM\QueryBuilder;
  */
 final class InvoiceTaxSecurityExtension implements QueryCollectionExtensionInterface, QueryItemExtensionInterface
 {
-    private const PARTIES = ['company', 'provider', 'client', 'issuer', 'carrier'];
+    public const PARTIES = ['company', 'provider', 'client', 'issuer', 'carrier'];
 
     public function __construct(private readonly PeopleService $peopleService)
     {
@@ -39,7 +39,7 @@ final class InvoiceTaxSecurityExtension implements QueryCollectionExtensionInter
         if ($resourceClass !== InvoiceTax::class && $resourceClass !== OrderInvoiceTax::class) {
             return;
         }
-        // The purchases listing has its own scope; the download operation has its own access rule.
+        // The purchases listing has its own scope; the download operation is checked by InvoiceTaxDownloadAccessService.
         if ($operation?->getName() === InvoiceTax::PURCHASES_OPERATION || $operation?->getController() === DownloadOrderNFAction::class) {
             return;
         }
