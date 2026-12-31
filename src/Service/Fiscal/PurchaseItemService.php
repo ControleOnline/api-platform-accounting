@@ -11,6 +11,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
 use ControleOnline\Entity\ProductPeople;
 use ControleOnline\Entity\ProductUnity;
+use ControleOnline\Entity\Status;
 use ControleOnline\Service\Inventory\InventoryCountersService;
 use ControleOnline\Service\StatusService;
 use Doctrine\DBAL\Connection;
@@ -29,8 +30,8 @@ use Doctrine\ORM\EntityManagerInterface;
  * so the next NF-e of that supplier comes reconciled. As soon as a NF-e has a confirmed item it becomes a purchase
  * order (provider = supplier, client = company, dated at the NF-e issue date) linked by order_invoice_tax, holding the
  * confirmed items at the net unit cost paid; items confirmed later are appended (#71). Items without a product stay
- * pending in invoice_tax_item (with the price paid) and no product is created without a human. The order is closed
- * (stock in) only when received and every item is confirmed; open otherwise.
+ * pending in invoice_tax_item (with the price paid) and no product is created without a human. The NF-e is a real
+ * purchase with the price paid, so its order is born closed/delivered (received, stock in), never open nor estimated.
  */
 class PurchaseItemService
 {
@@ -42,6 +43,7 @@ class PurchaseItemService
         private StatusService $statusService,
         private PurchaseItemParser $parser,
         private ?InventoryCountersService $counters = null,
+        private ?PurchaseNoteRecorder $notes = null,
     ) {
     }
 
@@ -92,7 +94,7 @@ class PurchaseItemService
         $this->manager->flush();
 
         if ($report['confirmed'] > 0) {
-            $report['order'] = $this->ensurePurchaseOrder($invoice, false)?->getId();
+            $report['order'] = $this->ensurePurchaseOrder($invoice)?->getId();
         }
 
         return $report;
@@ -209,8 +211,9 @@ class PurchaseItemService
     }
 
     /**
-     * Human confirmation: links the item to a product (or a new one), writes product_people with the cost paid and,
-     * when it was the last item of the NF-e, creates the purchase order.
+     * Human confirmation: links the item to a product (or a new one), writes product_people with the cost paid and
+     * creates the purchase order of the NF-e or appends the item to it. $received is kept for API compatibility: the
+     * order of a NF-e is always received.
      *
      * @return array{item:int,product:int,status:string,order:?int}
      */
@@ -247,8 +250,7 @@ class PurchaseItemService
         $order = null;
         $invoice = $item->getInvoiceTax();
         if ($invoice instanceof InvoiceTax) {
-            // Stock comes in only when the whole NF-e is reconciled.
-            $order = $this->ensurePurchaseOrder($invoice, $received && $this->allConfirmed($invoice));
+            $order = $this->ensurePurchaseOrder($invoice);
         }
 
         return ['item' => (int) $item->getId(), 'product' => (int) $product->getId(), 'status' => $item->getMatchStatus(), 'order' => $order?->getId()];
@@ -332,21 +334,14 @@ class PurchaseItemService
         );
     }
 
-    public function allConfirmed(InvoiceTax $invoice): bool
-    {
-        $items = $this->manager->getRepository(InvoiceTaxItem::class)->findBy(['invoiceTax' => $invoice]);
-
-        return $items !== [] && array_filter($items, static fn (InvoiceTaxItem $item): bool => !$item->isConfirmed()) === [];
-    }
-
     /**
      * Purchase order of the NF-e (one per NF-e, found again through order_invoice_tax), dated at the NF-e issue date,
      * with one line per confirmed item at the net unit cost paid. Confirmed items not yet in the order are appended.
-     * Closed (stock in) when received; open (quote) otherwise. A later call with $received closes an open one.
+     * Always closed/delivered; a canceled order stays canceled.
      */
-    public function ensurePurchaseOrder(InvoiceTax $invoice, bool $received): ?Order
+    public function ensurePurchaseOrder(InvoiceTax $invoice): ?Order
     {
-        $closed = $this->statusService->discoveryStatus('closed', 'delivered', 'order');
+        $closed = $this->receivedStatus();
         $items = $this->manager->getRepository(InvoiceTaxItem::class)->findBy(['invoiceTax' => $invoice], ['itemNumber' => 'ASC']);
         $confirmed = array_values(array_filter($items, static fn (InvoiceTaxItem $item): bool => $item->isConfirmed() && $item->getProduct() instanceof Product));
 
@@ -356,7 +351,7 @@ class PurchaseItemService
                 return null;
             }
             $order = new Order();
-            $order->setStatus($received ? $closed : $this->statusService->discoveryStatus('open', 'open', 'order'));
+            $order->setStatus($closed);
             $order->setProvider($invoice->getProvider());
             $order->setClient($invoice->getCompany());
             $order->setPayer($invoice->getCompany());
@@ -375,7 +370,7 @@ class PurchaseItemService
             $link->setIssuer($invoice->getProvider());
             $this->manager->persist($link);
             $this->manager->flush();
-        } elseif ($received && $order->getStatus()?->getRealStatus() !== 'closed') {
+        } elseif (PurchaseItemMatchRules::mustReceive($order->getStatus()?->getRealStatus(), $order->getStatus()?->getStatus())) {
             $order->setStatus($closed);
             $order->setAlterDate(new \DateTime());
         }
@@ -417,11 +412,17 @@ class PurchaseItemService
             $pending > 0 ? sprintf(' %d de %d itens aguardando conciliação com produto.', $pending, count($items)) : ''
         ));
         $this->manager->flush();
+        $this->notes?->record($invoice, $order);
 
         return $order;
     }
 
-    private function purchaseOrderOf(InvoiceTax $invoice): ?Order
+    public function receivedStatus(): Status
+    {
+        return $this->statusService->discoveryStatus('closed', 'delivered', 'order');
+    }
+
+    public function purchaseOrderOf(InvoiceTax $invoice): ?Order
     {
         foreach ($this->manager->getRepository(OrderInvoiceTax::class)->findBy(['invoiceTax' => $invoice]) as $link) {
             $order = $link->getOrder();
