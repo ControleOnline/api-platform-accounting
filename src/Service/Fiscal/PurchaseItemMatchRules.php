@@ -153,4 +153,15 @@ final class PurchaseItemMatchRules
     {
         return (string) preg_replace('/\D+/', '', $value);
     }
+
+    /** A NF-e purchase order not yet received (or marked as estimated) must become received; canceled stays. */
+    public static function mustReceive(?string $realStatus, ?string $status): bool
+    {
+        $realStatus = strtolower(trim((string) $realStatus));
+        if (in_array($realStatus, ['canceled', 'cancelled'], true)) {
+            return false;
+        }
+
+        return $realStatus !== 'closed' || strtolower(trim((string) $status)) === 'estimated';
+    }
 }

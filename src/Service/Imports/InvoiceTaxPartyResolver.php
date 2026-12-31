@@ -8,9 +8,11 @@ use ControleOnline\Entity\City;
 use ControleOnline\Entity\District;
 use ControleOnline\Entity\Document;
 use ControleOnline\Entity\DocumentType;
+use ControleOnline\Entity\Email;
 use ControleOnline\Entity\Language;
 use ControleOnline\Entity\People;
 use ControleOnline\Entity\PeopleLink;
+use ControleOnline\Entity\Phone;
 use ControleOnline\Entity\State;
 use ControleOnline\Entity\Street;
 use Doctrine\ORM\EntityManagerInterface;
@@ -29,18 +31,9 @@ class InvoiceTaxPartyResolver
 
         $documentNumber = $this->digits($party['document']);
         $documentType = strlen($documentNumber) > 11 ? 'CNPJ' : 'CPF';
-        $document = $this->entityManager->getRepository(Document::class)->findOneBy([
-            'document' => $documentNumber,
-            'documentType' => $this->resolveDocumentType($documentType),
-        ]);
-
-        if ($document instanceof Document) {
-            $people = $document->getPeople();
-            if (($party['name'] ?? '') !== '' && $people->getName() === 'NAME NOT GIVEN') {
-                $people->setName($party['name']);
-            }
-
-            return $people;
+        $existing = $this->findParty($party);
+        if ($existing instanceof People) {
+            return $existing;
         }
 
         $people = new People();
@@ -65,6 +58,129 @@ class InvoiceTaxPartyResolver
         $this->entityManager->flush();
 
         return $people;
+    }
+
+    /** The person that holds the document of the party, without creating anything. */
+    public function findParty(?array $party): ?People
+    {
+        $documentNumber = $this->digits($party['document'] ?? '');
+        if ($documentNumber === '') {
+            return null;
+        }
+
+        $documentType = $this->entityManager->getRepository(DocumentType::class)->findOneBy([
+            'documentType' => strlen($documentNumber) > 11 ? 'CNPJ' : 'CPF',
+        ]);
+        $document = $documentType instanceof DocumentType
+            ? $this->entityManager->getRepository(Document::class)->findOneBy([
+                'document' => $documentNumber,
+                'documentType' => $documentType,
+            ])
+            : null;
+
+        return $document instanceof Document ? $document->getPeople() : null;
+    }
+
+    /**
+     * Completes the registration of the issuer/carrier with the NF-e data (api-platform-accounting#68). Only empty
+     * fields are filled, nothing is overwritten; a phone or e-mail already registered to anyone is left alone.
+     *
+     * @return list<string> fields filled (or that would be, on dry run)
+     */
+    public function completeRegistration(?People $people, ?array $party, bool $dryRun = false): array
+    {
+        if (!$people instanceof People || !$party) {
+            return [];
+        }
+
+        $filled = [];
+        $name = trim((string) ($party['name'] ?? ''));
+        if ($name !== '' && in_array(strtolower(trim($people->getName())), ['', 'name not given'], true)) {
+            $filled[] = 'name';
+            $dryRun || $people->setName($name);
+        }
+        $tradeName = trim((string) ($party['tradeName'] ?? ''));
+        if ($tradeName !== '' && trim((string) $people->getAlias()) === '') {
+            $filled[] = 'alias';
+            $dryRun || $people->setAlias($tradeName);
+        }
+
+        $informations = (array) $people->getOtherInformations(true);
+        $stateRegistration = trim((string) ($party['stateRegistration'] ?? ''));
+        if ($stateRegistration !== '' && empty($informations['stateRegistration'])) {
+            $filled[] = 'stateRegistration';
+            $dryRun || $people->addOtherInformations('stateRegistration', $stateRegistration);
+        }
+
+        $address = $party['address'] ?? [];
+        $hasAddress = $people->getId() !== null
+            && $this->entityManager->getRepository(Address::class)->findOneBy(['people' => $people]) !== null;
+        if (!$hasAddress && $this->isCompleteAddress($address)) {
+            $filled[] = 'address';
+            $dryRun || $this->resolveAddress($people, $address);
+        } elseif (!$hasAddress && trim((string) ($address['street'] ?? '')) !== '' && empty($informations['nfeAddress'])) {
+            // The carrier block has no CEP nor district, which the address tables require: keep the text.
+            $filled[] = 'nfeAddress';
+            $dryRun || $people->addOtherInformations('nfeAddress', array_filter([
+                'street' => $address['street'],
+                'city' => $address['city'] ?? '',
+                'state' => $address['state'] ?? '',
+            ]));
+        }
+
+        $phone = $this->splitPhone($party['phone'] ?? '');
+        if (
+            $phone !== null
+            && $this->entityManager->getRepository(Phone::class)->findOneBy(['people' => $people]) === null
+            && $this->entityManager->getRepository(Phone::class)->findOneBy($phone) === null
+        ) {
+            $filled[] = 'phone';
+            if (!$dryRun) {
+                $entity = (new Phone())->setDdi($phone['ddi'])->setDdd($phone['ddd'])->setPhone($phone['phone'])->setPeople($people);
+                $this->entityManager->persist($entity);
+            }
+        }
+
+        $email = strtolower(trim((string) ($party['email'] ?? '')));
+        if (
+            $email !== '' && strlen($email) <= 50 && filter_var($email, FILTER_VALIDATE_EMAIL)
+            && $this->entityManager->getRepository(Email::class)->findOneBy(['people' => $people]) === null
+            && $this->entityManager->getRepository(Email::class)->findOneBy(['email' => $email]) === null
+        ) {
+            $filled[] = 'email';
+            if (!$dryRun) {
+                $this->entityManager->persist((new Email())->setEmail($email)->setPeople($people));
+            }
+        }
+
+        // Flushed here: the carrier may be the issuer itself, and the next call must see what was just added.
+        if ($filled !== [] && !$dryRun) {
+            $this->entityManager->flush();
+        }
+
+        return $filled;
+    }
+
+    /** @return array{ddi:int,ddd:int,phone:int}|null Brazilian number with area code, as in enderEmit/fone. */
+    public function splitPhone(mixed $value): ?array
+    {
+        $digits = ltrim($this->digits($value), '0');
+        if (strlen($digits) !== 10 && strlen($digits) !== 11) {
+            return null;
+        }
+
+        return ['ddi' => 55, 'ddd' => (int) substr($digits, 0, 2), 'phone' => (int) substr($digits, 2)];
+    }
+
+    private function isCompleteAddress(array $data): bool
+    {
+        foreach (['postalCode', 'street', 'district', 'city', 'state'] as $field) {
+            if (trim((string) ($data[$field] ?? '')) === '') {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function resolvePartyAddress(?People $people, ?array $party): ?Address

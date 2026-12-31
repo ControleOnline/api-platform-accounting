@@ -193,6 +193,12 @@ class InvoiceTaxImportProcessor implements ImportProcessorInterface, ResetInterf
         $clientAddress = $this->partyResolver->resolvePartyAddress($client, $clientData);
         $carrierAddress = $this->partyResolver->resolvePartyAddress($carrier, $carrierData);
 
+        foreach ([[$provider, $providerData], [$carrier, $carrierData]] as [$party, $data]) {
+            if ($party !== $company) {
+                $this->partyResolver->completeRegistration($party, $data);
+            }
+        }
+
         if ($company instanceof People) {
             $this->partyResolver->ensureLink($company, $client, 'client');
             $this->partyResolver->ensureLink($company, $provider, 'provider');
