@@ -6,6 +6,7 @@ use ControleOnline\Entity\Config;
 use ControleOnline\Entity\File;
 use ControleOnline\Entity\People;
 use ControleOnline\Library\NFePHP;
+use ControleOnline\Service\ConfigService;
 use ControleOnline\Service\Imports\InvoiceTaxImportProcessor;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface as Security;
@@ -30,6 +31,7 @@ class PurchaseInvoiceDistributionService extends NFePHP
         private InvoiceTaxImportProcessor $importer,
         private DistDfeResponseParser $parser,
         private PurchaseItemService $items,
+        private ConfigService $configService,
     ) {
         parent::__construct($manager, $security, $appKernel);
     }
@@ -187,6 +189,10 @@ class PurchaseInvoiceDistributionService extends NFePHP
         $config = $this->manager->getRepository(Config::class)->findOneBy(['people' => $company, 'configKey' => $key]);
         if (!$config instanceof Config) {
             $config = (new Config())->setPeople($company)->setConfigKey($key)->setVisibility('private');
+        }
+        if (!$config->getModule()) {
+            // config.module_id is NOT NULL: same module the CT-e/MDF-e counters use.
+            $config->setModule($this->configService->discoveryModule('config'));
         }
         $config->setConfigValue($value);
         $this->manager->persist($config);
