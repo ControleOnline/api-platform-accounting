@@ -23,7 +23,10 @@ class PurchaseInvoiceDistributionService extends NFePHP
     /** SEFAZ asks 1 h between queries once there is nothing new (137) or after "consumo indevido" (656). */
     public const NEXT_ALLOWED_KEY = 'receita-federal-dfe-next-allowed';
     private const ACKNOWLEDGE_EVENT = 210210; // Ciência da Operação
-    /** Per company: '' = no routine, 'sync' = download only, 'manifest' = download and Ciência (cron fiscal:dfe:sync --auto). */
+    /** On/off per company: '1', '0' or empty (default, see DfeAutomationRules::autoMode). Cron fiscal:dfe:sync --auto. */
+    public const AUTO_DOWNLOAD_KEY = 'fiscal-dfe-auto-download';
+    public const AUTO_ACKNOWLEDGE_KEY = 'fiscal-dfe-auto-acknowledge';
+    /** Older single setting ('sync' | 'manifest'), still honoured while the two above are empty. */
     public const AUTO_SYNC_KEY = 'fiscal-dfe-auto-sync';
     /** Keys SEFAZ refused for good (596: Ciência out of the deadline); the routine does not ask again. */
     public const REFUSED_KEY = 'receita-federal-dfe-refused';
@@ -184,9 +187,32 @@ class PurchaseInvoiceDistributionService extends NFePHP
     /** 'sync', 'manifest' or '' (routine off) for the company. */
     public function autoMode(People $company): string
     {
-        $mode = strtolower(trim((string) $this->configValue($company, self::AUTO_SYNC_KEY)));
+        return DfeAutomationRules::autoMode(
+            $this->configValue($company, self::AUTO_DOWNLOAD_KEY),
+            $this->configValue($company, self::AUTO_ACKNOWLEDGE_KEY),
+            $this->configValue($company, self::AUTO_SYNC_KEY),
+            $this->hasCertificate($company),
+        );
+    }
 
-        return in_array($mode, ['sync', 'manifest'], true) ? $mode : '';
+    public function hasCertificate(People $company): bool
+    {
+        return (string) $this->configValue($company, 'receita-federal-certificate-file') !== ''
+            && (string) $this->configValue($company, 'receita-federal-certificate-password') !== '';
+    }
+
+    public function isPurchaseNote(People $company, string $key, string $xml): bool
+    {
+        return DfeAutomationRules::isPurchaseNote($key, $this->companyCnpj($company), $xml);
+    }
+
+    /** Sends a recipient event (manifestação) of one NF-e; throws when SEFAZ does not register it. */
+    public function sendRecipientEvent(People $company, string $key, int $event): void
+    {
+        $answer = $this->parser->parse($this->tools($company)->sefazManifesta($key, $event));
+        if (!DfeAutomationRules::eventAccepted($answer['eventStatus'])) {
+            throw new \RuntimeException(sprintf('%s: evento %d recusado (%s)', $key, $event, $answer['eventStatus'] ?: $answer['cStat']));
+        }
     }
 
     /** @return array<string,true> */
