@@ -56,3 +56,4 @@ jobs:
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/InvoiceTaxDownloadAccessTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/FiscalDocumentQueueTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/NFeNoteParserTest.php
+          /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/DfeAutomationRulesTest.php
