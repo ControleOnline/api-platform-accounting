@@ -2,6 +2,7 @@
 
 namespace ControleOnline\Entity;
 
+use ApiPlatform\Doctrine\Orm\Filter\OrderFilter;
 use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Metadata\ApiFilter;
 use ApiPlatform\Metadata\ApiResource;
@@ -19,7 +20,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 #[ApiResource(
     operations: [
-        new GetCollection(security: 'is_granted(\'ROLE_HUMAN\')'),
+        new GetCollection(order: ['id' => 'ASC'], security: 'is_granted(\'ROLE_HUMAN\')'),
         new Get(security: 'is_granted(\'ROLE_HUMAN\')', requirements: ['id' => '\\d+']),
         new Get(
             name: 'invoice_tax_item_candidates',
@@ -44,6 +45,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
     normalizationContext: ['groups' => ['invoice_tax_item:read']],
 )]
 #[ApiFilter(SearchFilter::class, properties: ['id' => 'exact', 'invoiceTax' => 'exact', 'company' => 'exact', 'supplier' => 'exact', 'matchStatus' => 'exact', 'product' => 'exact', 'description' => 'partial', 'supplierCode' => 'exact', 'ean' => 'exact'])]
+#[ApiFilter(OrderFilter::class, properties: ['id', 'itemNumber'])]
 #[ORM\Table(name: 'invoice_tax_item')]
 #[ORM\UniqueConstraint(name: 'uniq_invoice_tax_item', columns: ['invoice_tax_id', 'item_number'])]
 #[ORM\Index(name: 'idx_invoice_tax_item_company_status', columns: ['company_id', 'match_status'])]
@@ -61,7 +63,7 @@ class InvoiceTaxItem
     #[Groups(['invoice_tax_item:read'])]
     private ?int $id = null;
 
-    #[ORM\ManyToOne(targetEntity: InvoiceTax::class)]
+    #[ORM\ManyToOne(targetEntity: InvoiceTax::class, inversedBy: 'items')]
     #[ORM\JoinColumn(name: 'invoice_tax_id', referencedColumnName: 'id', nullable: false, onDelete: 'CASCADE')]
     #[Groups(['invoice_tax_item:read'])]
     private ?InvoiceTax $invoiceTax = null;
@@ -193,6 +195,27 @@ class InvoiceTaxItem
     public function getConfirmedAt(): ?\DateTimeInterface { return $this->confirmedAt; }
     public function setConfirmedAt(?\DateTimeInterface $confirmedAt): self { $this->confirmedAt = $confirmedAt; return $this; }
     public function getCreatedAt(): \DateTimeInterface { return $this->createdAt; }
+
+    // Names embedded so the screens do not have to resolve each IRI.
+    #[Groups(['invoice_tax_item:read'])]
+    public function getSupplierName(): ?string
+    {
+        return $this->supplier ? ($this->supplier->getAlias() ?: $this->supplier->getName()) : null;
+    }
+
+    #[Groups(['invoice_tax_item:read'])]
+    public function getProductName(): ?string
+    {
+        return $this->product?->getProduct();
+    }
+
+    #[Groups(['invoice_tax_item:read'])]
+    public function getInvoiceNumber(): ?int
+    {
+        $number = $this->invoiceTax?->getInvoiceNumber();
+
+        return $number === null ? null : (int) $number;
+    }
 
     public function isConfirmed(): bool
     {

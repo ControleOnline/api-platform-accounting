@@ -152,6 +152,7 @@ Referência de produto: [app-community#689](https://github.com/ControleOnline/ap
 ### 6. Download do DACTE (PDF)
 
 - **Endpoint existente:** `GET /invoice_taxes/{id}/download-nf` (formatos `pdf`, `xml`, `base64`).
+- **Acesso:** usuário autenticado de uma empresa parte do documento, ou link assinado com validade. Links enviados a clientes são gerados por `InvoiceTaxDownloadLinkService::generatePath` (padrão: 7 dias); o host precisa liberar a rota no `access_control` para uso sem login.
 - `DownloadNFService::getPdf`:
   - Se `invoice_model === 57` (ou XML detectado como CT-e) → `NFePHP\DA\CTe\Dacte` (`sped-da`).
   - Caso contrário → DANFE (NF-e modelo 55).
