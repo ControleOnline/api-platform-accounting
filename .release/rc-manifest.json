@@ -1,16 +1,16 @@
 {
-  "version": "1.0.14",
+  "version": "1.0.15",
   "rc": 1,
-  "branch": "rc/1.0.14-rc.1",
-  "baseMaster": "4b94df327b0a7734d4f532d2b3de43e8d801c591",
-  "baseTag": "v1.0.13-rc.1",
+  "branch": "rc/1.0.15-rc.1",
+  "baseMaster": "43ccf8850d715135272f8703a7cb2e7aac2e82cc",
+  "baseTag": "v1.0.14-rc.1",
   "tasks": [
     68
   ],
   "taskRepository": "ControleOnline/api-platform-accounting",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-accounting": "64063224688d83af8c64e23fc5b8226d7d5295c1"
+    "ControleOnline/api-platform-accounting": "f426b7779e97a333176a3fcdc33803897046cde2"
   },
-  "validation": "Pedido de compra da NF-e nasce recebido (closed/delivered); cadastro completo de emitente e transportador; dados da nota (frete, volumes, pesos, impostos, duplicatas) no pedido; comando fiscal:purchase-invoices:fix para as notas já importadas. PR #96, NFeNoteParserTest no php-checks. Código que grava no banco sem teste de integração: rodar o comando primeiro com --dry-run."
+  "validation": "NF-e de compra: o pedido nasce aberto (aguardando entrega) e o estoque só entra na conferência do recebimento; o comando de correção não muda o status (api-platform-accounting#68, PR #99)."
 }
