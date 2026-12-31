@@ -56,6 +56,8 @@ class InvoiceTaxItem
     public const PENDING = 'pending';
     public const SUGGESTED = 'suggested';
     public const CONFIRMED = 'confirmed';
+    /** Company supply or expense: no product, no order line, no stock. */
+    public const SUPPLY = 'supply';
 
     #[ORM\Id]
     #[ORM\GeneratedValue(strategy: 'IDENTITY')]
@@ -127,7 +129,7 @@ class InvoiceTaxItem
     #[Groups(['invoice_tax_item:read'])]
     private ?Product $product = null;
 
-    /** pending (no candidate), suggested (EAN or name candidates), confirmed (feeds the cost). */
+    /** pending (no candidate), suggested (EAN or name candidates), confirmed (feeds the cost) or supply (no product). */
     #[ORM\Column(name: 'match_status', type: 'string', length: 12)]
     #[Groups(['invoice_tax_item:read'])]
     private string $matchStatus = self::PENDING;
@@ -220,6 +222,11 @@ class InvoiceTaxItem
     public function isConfirmed(): bool
     {
         return $this->matchStatus === self::CONFIRMED;
+    }
+
+    public function isSupply(): bool
+    {
+        return $this->matchStatus === self::SUPPLY;
     }
 
     /** Net unit cost paid ((vProd - vDesc) / qCom). */
