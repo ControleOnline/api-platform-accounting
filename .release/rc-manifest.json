@@ -1,16 +1,16 @@
 {
-  "version": "1.0.12",
+  "version": "1.0.13",
   "rc": 1,
-  "branch": "rc/1.0.12-rc.1",
-  "baseMaster": "436b2b8ad838ff9e4dc77b3fe196bad2d0321d63",
-  "baseTag": "v1.0.11-rc.1",
+  "branch": "rc/1.0.13-rc.1",
+  "baseMaster": "23eca21f77e1449e0a2966e4f691cf5a3d87bf45",
+  "baseTag": "v1.0.12-rc.1",
   "tasks": [
     66
   ],
   "taskRepository": "ControleOnline/api-platform-accounting",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-accounting": "141907fe817cfe56d0dd03a98aeb8108dc07b9e5"
+    "ControleOnline/api-platform-accounting": "76b69ad879b3d86f11895f2bcce27c6d13dd3ce1"
   },
-  "validation": "Correção da importação das NF-e de compra: vínculo de fornecedor duplicado quando a transportadora é o próprio fornecedor (5 notas do sync do Jagunços em erro). Teste unitário no PR #90; lint-and-unit verde."
+  "validation": "Rotina da Distribuição DF-e por empresa (fiscal:dfe:sync --auto, config fiscal-dfe-auto-sync) e nova tentativa de Ciência para resumos sem XML; 596 não é pedido de novo. PR #93, FiscalDocumentQueueTest no php-checks."
 }
