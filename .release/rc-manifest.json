@@ -1,20 +1,16 @@
 {
-  "version": "1.0.11",
+  "version": "1.0.12",
   "rc": 1,
-  "branch": "rc/1.0.11-rc.1",
-  "baseMaster": "6705ba1eb9364a346ef6b78361f69f50ddbd6ecd",
-  "baseTag": "v1.0.10-rc.1",
+  "branch": "rc/1.0.12-rc.1",
+  "baseMaster": "436b2b8ad838ff9e4dc77b3fe196bad2d0321d63",
+  "baseTag": "v1.0.11-rc.1",
   "tasks": [
-    66,
-    68,
-    71,
-    82,
-    85
+    66
   ],
   "taskRepository": "ControleOnline/api-platform-accounting",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-accounting": "9d2d10d217c6ecc3d4def5729596d3de7f50763d"
+    "ControleOnline/api-platform-accounting": "141907fe817cfe56d0dd03a98aeb8108dc07b9e5"
   },
-  "validation": "master + merge de dev (conteúdo == dev). CI lint-and-unit verde nos PRs #77 #83 #86 #87. Publicação aprovada pelo Kim em 31/12 13:16Z. Design/UX da tela (ui-accounting#17) ainda pendente."
+  "validation": "Correção da importação das NF-e de compra: vínculo de fornecedor duplicado quando a transportadora é o próprio fornecedor (5 notas do sync do Jagunços em erro). Teste unitário no PR #90; lint-and-unit verde."
 }
