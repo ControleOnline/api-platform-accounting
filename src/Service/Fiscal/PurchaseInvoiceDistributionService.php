@@ -23,6 +23,10 @@ class PurchaseInvoiceDistributionService extends NFePHP
     /** SEFAZ asks 1 h between queries once there is nothing new (137) or after "consumo indevido" (656). */
     public const NEXT_ALLOWED_KEY = 'receita-federal-dfe-next-allowed';
     private const ACKNOWLEDGE_EVENT = 210210; // Ciência da Operação
+    /** Per company: '' = no routine, 'sync' = download only, 'manifest' = download and Ciência (cron fiscal:dfe:sync --auto). */
+    public const AUTO_SYNC_KEY = 'fiscal-dfe-auto-sync';
+    /** Keys SEFAZ refused for good (596: Ciência out of the deadline); the routine does not ask again. */
+    public const REFUSED_KEY = 'receita-federal-dfe-refused';
 
     public function __construct(
         EntityManagerInterface $manager,
@@ -85,8 +89,13 @@ class PurchaseInvoiceDistributionService extends NFePHP
         }
 
         if ($acknowledge && !$dryRun) {
-            foreach ($report['summaries'] as $key) {
-                $this->acknowledgeAndFetch($company, $tools, $key, $report);
+            // New summaries plus the ones whose Ciência failed before (they do not come again from the cursor).
+            $refused = $this->refusedKeys($company);
+            $keys = array_unique(array_merge($report['summaries'], $this->queue->summaryKeysWithoutNfe($company)));
+            foreach ($keys as $key) {
+                if (!isset($refused[$key])) {
+                    $this->acknowledgeAndFetch($company, $tools, $key, $report);
+                }
             }
         }
 
@@ -122,7 +131,11 @@ class PurchaseInvoiceDistributionService extends NFePHP
             $answer = $this->parser->parse($tools->sefazManifesta($key, self::ACKNOWLEDGE_EVENT));
             // 135 = registered; 573 = already registered before: both let the full XML be downloaded.
             if (!in_array($answer['eventStatus'], ['135', '573'], true)) {
-                $report['errors'][] = sprintf('%s: ciência recusada (%s)', $key, $answer['eventStatus'] ?: $answer['cStat']);
+                $status = $answer['eventStatus'] ?: $answer['cStat'];
+                $report['errors'][] = sprintf('%s: ciência recusada (%s)', $key, $status);
+                if ($status === '596') {
+                    $this->rememberRefused($company, $key);
+                }
                 return;
             }
             $report['acknowledged'][] = $key;
@@ -166,6 +179,29 @@ class PurchaseInvoiceDistributionService extends NFePHP
         $tools->model('55');
 
         return $tools;
+    }
+
+    /** 'sync', 'manifest' or '' (routine off) for the company. */
+    public function autoMode(People $company): string
+    {
+        $mode = strtolower(trim((string) $this->configValue($company, self::AUTO_SYNC_KEY)));
+
+        return in_array($mode, ['sync', 'manifest'], true) ? $mode : '';
+    }
+
+    /** @return array<string,true> */
+    private function refusedKeys(People $company): array
+    {
+        $keys = json_decode((string) ($this->configValue($company, self::REFUSED_KEY) ?: '[]'), true);
+
+        return is_array($keys) ? array_fill_keys(array_map('strval', $keys), true) : [];
+    }
+
+    private function rememberRefused(People $company, string $key): void
+    {
+        $keys = array_keys($this->refusedKeys($company));
+        $keys[] = $key;
+        $this->saveConfig($company, self::REFUSED_KEY, json_encode(array_values(array_unique($keys))));
     }
 
     private function saveConfig(People $company, string $key, string $value): void

@@ -47,6 +47,45 @@ class FiscalDocumentQueue
         return true;
     }
 
+    /**
+     * Access keys of the company's summaries (resNFe) that still have no full NF-e in the queue: the
+     * acknowledgement failed (timeout, SEFAZ down) and the summary will not come again from the NSU cursor.
+     *
+     * @return list<string>
+     */
+    public function summaryKeysWithoutNfe(People $company, int $limit = 50): array
+    {
+        $prefix = $company->getId() . ':';
+        $rows = $this->manager->getConnection()->fetchFirstColumn(
+            'SELECT headers FROM integration WHERE queue_name = ? AND people_id = ? AND (headers LIKE ? OR headers LIKE ?) ORDER BY id DESC LIMIT 2000',
+            [self::DOCUMENTS, $company->getId(), '%"event_id":"' . $prefix . 'summary:%', '%"event_id":"' . $prefix . 'nfe:%']
+        );
+
+        return self::keysWithoutNfe($rows, $limit);
+    }
+
+    /**
+     * @param list<string|null> $headers
+     * @return list<string>
+     */
+    public static function keysWithoutNfe(array $headers, int $limit = 50): array
+    {
+        $summaries = [];
+        $full = [];
+        foreach ($headers as $row) {
+            if (!preg_match('/"event_id":"\\d+:(summary|nfe):(\\d{44})"/', (string) $row, $match)) {
+                continue;
+            }
+            if ($match[1] === 'nfe') {
+                $full[$match[2]] = true;
+            } else {
+                $summaries[$match[2]] = true;
+            }
+        }
+
+        return array_slice(array_map('strval', array_keys(array_diff_key($summaries, $full))), 0, $limit);
+    }
+
     public function addItems(People $company, InvoiceTax $invoice): void
     {
         $this->add(self::ITEMS, $company, sprintf('%d:items:%d', $company->getId(), $invoice->getId()), [
