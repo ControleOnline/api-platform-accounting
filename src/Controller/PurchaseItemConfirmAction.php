@@ -15,6 +15,7 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 /**
  * POST /invoice_tax_items/{id}/confirm {"product": "/products/12" | 12} or {"createProduct": true}, optional
  * {"received": true}. Links a purchase NF-e item to an ERP product and records the cost paid (api-platform-accounting#68).
+ * {"supply": true} marks it as a company supply/expense instead: no product, no order line, no stock.
  */
 final class PurchaseItemConfirmAction
 {
@@ -49,6 +50,7 @@ final class PurchaseItemConfirmAction
                 $product,
                 filter_var($body['createProduct'] ?? false, FILTER_VALIDATE_BOOLEAN),
                 filter_var($body['received'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                filter_var($body['supply'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ));
         } catch (\InvalidArgumentException $error) {
             return new JsonResponse(['error' => $error->getMessage()], 400);
