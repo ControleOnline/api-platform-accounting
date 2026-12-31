@@ -5,7 +5,7 @@ namespace ControleOnline\Command;
 use ControleOnline\Entity\InvoiceTax;
 use ControleOnline\Entity\PeopleDomain;
 use ControleOnline\Service\DatabaseSwitchService;
-use ControleOnline\Service\Fiscal\PurchaseItemService;
+use ControleOnline\Service\Fiscal\FiscalDocumentQueue;
 use ControleOnline\Service\LoggerService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -15,7 +15,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Lock\LockFactory;
 
-#[AsCommand(name: 'fiscal:purchase-items:sync', description: 'Cria os itens das NF-e de compra já importadas e concilia com os produtos (api-platform-accounting#68).')]
+#[AsCommand(name: 'fiscal:purchase-items:sync', description: 'Põe na fila os itens e a conciliação das NF-e de compra já importadas (api-platform-accounting#68).')]
 class FiscalPurchaseItemsSyncCommand extends DefaultCommand
 {
     public function __construct(
@@ -23,7 +23,7 @@ class FiscalPurchaseItemsSyncCommand extends DefaultCommand
         DatabaseSwitchService $databaseSwitchService,
         LoggerService $loggerService,
         private EntityManagerInterface $manager,
-        private PurchaseItemService $items,
+        private FiscalDocumentQueue $queue,
     ) {
         $this->lockFactory = $lockFactory;
         $this->databaseSwitchService = $databaseSwitchService;
@@ -58,21 +58,13 @@ class FiscalPurchaseItemsSyncCommand extends DefaultCommand
         if ($key = trim((string) $this->input->getOption('key'))) {
             $criteria['invoiceKey'] = $key;
         }
-        $errors = 0;
+        $queued = 0;
         foreach ($this->manager->getRepository(InvoiceTax::class)->findBy($criteria, ['id' => 'ASC']) as $invoice) {
-            try {
-                $report = $this->items->syncInvoice($invoice);
-                $this->output->writeln(sprintf(
-                    'NF-e %s: %d itens | conciliados %d | sugeridos %d | sem vínculo %d%s',
-                    $invoice->getInvoiceKey(), $report['items'], $report['confirmed'], $report['suggested'], $report['pending'],
-                    $report['order'] ? ' | pedido de compra ' . $report['order'] : ''
-                ));
-            } catch (\Throwable $error) {
-                $errors++;
-                $this->output->writeln(sprintf('<comment>NF-e %s: %s</comment>', $invoice->getInvoiceKey(), $error->getMessage()));
-            }
+            $this->queue->addItems($company, $invoice);
+            $queued++;
         }
+        $this->output->writeln(sprintf('%d NF-e na fila %s.', $queued, FiscalDocumentQueue::ITEMS));
 
-        return $errors === 0 ? Command::SUCCESS : Command::FAILURE;
+        return Command::SUCCESS;
     }
 }

@@ -15,7 +15,10 @@ use ControleOnline\Controller\EmitCteAction;
 use ControleOnline\Entity\Address;
 use ControleOnline\Entity\File;
 use ControleOnline\Entity\People;
+use ApiPlatform\Doctrine\Orm\Filter\OrderFilter;
 use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
+use ControleOnline\Filter\PurchaseReconciliationFilter;
+use ControleOnline\Service\Fiscal\PurchaseReconciliationSummary;
 use ApiPlatform\Metadata\ApiFilter;
 use ControleOnline\Entity\Status;
 use Doctrine\Common\Collections\ArrayCollection;
@@ -48,8 +51,19 @@ use Symfony\Component\Serializer\Attribute\Groups;
             output: false,
             security: 'is_granted(\'ROLE_HUMAN\')'
         ),
-        new GetCollection(security: 'is_granted(\'ROLE_HUMAN\')'),
+        // Purchase NF-e with their reconciliation status (api-platform-accounting#68); scoped by
+        // PurchaseInvoiceCollectionExtension. Filters: client, provider, matchStatus, reconciliationStatus.
+        new GetCollection(
+            name: self::PURCHASES_OPERATION,
+            uriTemplate: '/invoice_taxes/purchases',
+            normalizationContext: ['groups' => ['purchase_invoice:read']],
+            order: ['id' => 'DESC'],
+            security: 'is_granted(\'ROLE_HUMAN\')'
+        ),
+        new GetCollection(order: ['id' => 'DESC'], security: 'is_granted(\'ROLE_HUMAN\')'),
+        // The XML (invoice) only comes with a single NF-e, never in the lists.
         new Get(
+            normalizationContext: ['groups' => ['invoice_tax:read', 'invoice_tax:detail']],
             security: 'is_granted(\'ROLE_HUMAN\')',
             requirements: ['id' => '\\d+']
         ),
@@ -77,15 +91,19 @@ use Symfony\Component\Serializer\Attribute\Groups;
     denormalizationContext: ['groups' => ['invoice_tax:write']]
 )]
 #[ApiFilter(filterClass: SearchFilter::class, properties: ['invoiceModel' => 'exact', 'invoice_model' => 'exact', 'fiscalType' => 'exact', 'fiscal_type' => 'exact', 'fiscalSeries' => 'exact', 'fiscal_series' => 'exact', 'fiscalNumber' => 'exact', 'fiscal_number' => 'exact', 'fiscalProtocol' => 'exact', 'fiscal_protocol' => 'exact', 'fiscalAuthorizationStatus' => 'exact', 'fiscal_authorization_status' => 'exact', 'status' => 'exact', 'status.realStatus' => 'exact', 'invoiceNumber' => 'exact', 'invoiceKey' => 'exact', 'invoice_key' => 'exact', 'company' => 'exact', 'client' => 'exact', 'provider' => 'exact', 'carrier' => 'exact', 'id' => 'exact'])]
+#[ApiFilter(filterClass: OrderFilter::class, properties: ['id', 'invoiceNumber'])]
+#[ApiFilter(filterClass: PurchaseReconciliationFilter::class)]
 #[ORM\Table(name: 'invoice_tax')]
 #[ORM\UniqueConstraint(name: 'uniq_invoice_tax_invoice_key', columns: ['invoice_key'])]
 #[ORM\Entity]
 class InvoiceTax
 {
+    public const PURCHASES_OPERATION = 'purchase_invoices';
+
     #[ORM\Column(name: 'id', type: 'integer', nullable: false)]
     #[ORM\Id]
     #[ORM\GeneratedValue(strategy: 'IDENTITY')]
-    #[Groups(['invoice_tax:read'])]
+    #[Groups(['invoice_tax:read', 'purchase_invoice:read'])]
     private $id;
 
     #[ORM\ManyToOne(targetEntity: File::class)]
@@ -104,12 +122,15 @@ class InvoiceTax
     #[ORM\OneToMany(targetEntity: ServiceInvoiceTax::class, mappedBy: 'service_invoice_tax')]
     private $service_invoice_tax;
 
+    #[ORM\OneToMany(targetEntity: InvoiceTaxItem::class, mappedBy: 'invoiceTax')]
+    private $items;
+
     #[ORM\Column(name: 'invoice_key', type: 'string', length: 44, nullable: true, unique: true)]
-    #[Groups(['invoice_tax:read', 'order:read'])]
+    #[Groups(['invoice_tax:read', 'order:read', 'purchase_invoice:read'])]
     private $invoiceKey;
 
     #[ORM\Column(name: 'invoice_number', type: 'integer', nullable: false)]
-    #[Groups(['invoice_tax:read', 'order:read'])]
+    #[Groups(['invoice_tax:read', 'order:read', 'purchase_invoice:read'])]
     private $invoiceNumber;
 
     #[ORM\Column(name: 'invoice_model', type: 'integer', nullable: true)]
@@ -117,7 +138,7 @@ class InvoiceTax
     private $invoiceModel;
 
     #[ORM\Column(name: 'invoice_total', type: 'decimal', precision: 12, scale: 2, nullable: true)]
-    #[Groups(['invoice_tax:read', 'invoice_tax:write'])]
+    #[Groups(['invoice_tax:read', 'invoice_tax:write', 'purchase_invoice:read'])]
     private $invoiceTotal;
 
     #[ORM\Column(name: 'fiscal_type', type: 'string', length: 10, nullable: true)]
@@ -199,11 +220,54 @@ class InvoiceTax
     {
         $this->order = new ArrayCollection();
         $this->service_invoice_tax = new ArrayCollection();
+        $this->items = new ArrayCollection();
     }
 
     public function getId()
     {
         return $this->id;
+    }
+
+    #[Groups(['purchase_invoice:read'])]
+    public function getSupplierId(): ?int
+    {
+        return $this->provider?->getId();
+    }
+
+    #[Groups(['purchase_invoice:read'])]
+    public function getSupplierName(): ?string
+    {
+        return $this->provider ? ($this->provider->getAlias() ?: $this->provider->getName()) : null;
+    }
+
+    /** NF-e issue date (ide/dhEmi). */
+    #[Groups(['purchase_invoice:read'])]
+    public function getIssuedAt(): ?string
+    {
+        return $this->firstFiscalValue($this->extractFiscalXmlValue($this->getInvoice(), 'dhEmi'));
+    }
+
+    /** @return array{total:int,confirmed:int,suggested:int,pending:int,status:string} */
+    #[Groups(['purchase_invoice:read'])]
+    public function getReconciliation(): array
+    {
+        return PurchaseReconciliationSummary::of(array_values(array_map(
+            static fn (InvoiceTaxItem $item): string => $item->getMatchStatus(),
+            $this->items->toArray()
+        )));
+    }
+
+    #[Groups(['purchase_invoice:read'])]
+    public function getPurchaseOrderId(): ?int
+    {
+        foreach ($this->order as $link) {
+            $order = $link->getOrder();
+            if ($order instanceof Order && $order->getOrderType() === Order::ORDER_TYPE_PURCHASE) {
+                return $order->getId();
+            }
+        }
+
+        return null;
     }
 
     public function addOrder(OrderInvoice $order)
@@ -244,7 +308,7 @@ class InvoiceTax
         return $this;
     }
 
-    #[Groups(['invoice_tax:read'])]
+    #[Groups(['invoice_tax:detail'])]
     public function getInvoice()
     {
         if ($this->file === null) {

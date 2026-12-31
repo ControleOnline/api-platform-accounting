@@ -11,6 +11,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
 use ControleOnline\Entity\ProductPeople;
 use ControleOnline\Entity\ProductUnity;
+use ControleOnline\Service\Inventory\InventoryCountersService;
 use ControleOnline\Service\StatusService;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -40,6 +41,7 @@ class PurchaseItemService
         private EntityManagerInterface $manager,
         private StatusService $statusService,
         private PurchaseItemParser $parser,
+        private ?InventoryCountersService $counters = null,
     ) {
     }
 
@@ -221,6 +223,7 @@ class PurchaseItemService
         if ($product instanceof Product && $product->getCompany()?->getId() !== $company?->getId()) {
             throw new \InvalidArgumentException('O produto não é desta empresa.');
         }
+        $previous = $item->isConfirmed() ? $item->getProduct() : null;
         $source = 'manual';
         if (!$product instanceof Product) {
             $product = $this->createProduct($item);
@@ -231,8 +234,15 @@ class PurchaseItemService
         }
 
         $this->saveSupplierLink($item, $product);
+        $replaced = $previous instanceof Product && $previous->getId() !== $product->getId();
+        if ($replaced) {
+            $this->removeSupplierLink($item, $previous);
+        }
         $this->markConfirmed($item, $product, $source);
         $this->manager->flush();
+        if ($replaced) {
+            $this->replaceOrderLineProduct($item, $previous, $product);
+        }
 
         $order = null;
         $invoice = $item->getInvoiceTax();
@@ -242,6 +252,84 @@ class PurchaseItemService
         }
 
         return ['item' => (int) $item->getId(), 'product' => (int) $product->getId(), 'status' => $item->getMatchStatus(), 'order' => $order?->getId()];
+    }
+
+    /** The item was matched to the wrong product: its supplier link must not bring the next NF-e to it. */
+    private function removeSupplierLink(InvoiceTaxItem $item, Product $previous): void
+    {
+        $supplier = $item->getSupplier();
+        if (!$supplier instanceof People) {
+            return;
+        }
+        $code = $item->getSupplierCode();
+        // Without a cProd the link is shared by every item of that supplier and product: keep it while one uses it.
+        if ($code === '') {
+            foreach ($this->manager->getRepository(InvoiceTaxItem::class)->findBy(['product' => $previous, 'supplier' => $supplier]) as $other) {
+                if ($other->getId() !== $item->getId() && $other->isConfirmed()) {
+                    return;
+                }
+            }
+        }
+        $links = $this->manager->getRepository(ProductPeople::class)->findBy([
+            'product' => $previous, 'people' => $supplier, 'role' => 'supplier', 'supplierSku' => $code !== '' ? $code : null,
+        ]);
+        foreach ($links as $link) {
+            $this->manager->remove($link);
+        }
+    }
+
+    /**
+     * Moves the purchase order line of the item to the new product. When the order was already received, the stock
+     * that came in for the old product (StockMovement/stock_moved of api-platform-products) goes to the new one.
+     */
+    private function replaceOrderLineProduct(InvoiceTaxItem $item, Product $previous, Product $product): void
+    {
+        $invoice = $item->getInvoiceTax();
+        $order = $invoice instanceof InvoiceTax ? $this->purchaseOrderOf($invoice) : null;
+        if (!$order instanceof Order) {
+            return;
+        }
+        $lines = array_filter(
+            $this->manager->getRepository(OrderProduct::class)->findBy(['order' => $order]),
+            static fn (OrderProduct $line): bool => PurchaseItemMatchRules::lineItemNumber($line->getComment()) === $item->getItemNumber()
+        );
+        foreach ($lines as $line) {
+            $this->manager->wrapInTransaction(function () use ($line, $previous, $product): void {
+                $moves = $this->stockMoves((int) $line->getId());
+                $line->setProduct($product);
+                if ($moves === [] && $product->getDefaultInInventory()) {
+                    $line->setInInventory($product->getDefaultInInventory());
+                }
+                $this->manager->flush();
+                foreach ($moves as $move) {
+                    $this->addStock($move['inventory'], (int) $previous->getId(), -$move['delta']);
+                    $this->addStock($move['inventory'], (int) $product->getId(), $move['delta']);
+                }
+            });
+        }
+        // The counters listener only sees the new product of the line.
+        $this->counters?->refresh((int) $item->getCompany()?->getId(), false, [(int) $previous->getId(), (int) $product->getId()]);
+    }
+
+    /** @return list<array{inventory:int,delta:float}> */
+    private function stockMoves(int $lineId): array
+    {
+        $rows = $this->db()->fetchAllKeyValue(
+            "SELECT ef.field_name, ed.data_value FROM extra_data ed JOIN extra_fields ef ON ef.id = ed.extra_fields_id
+             WHERE ef.context = 'StockMovement' AND ed.entity_name = 'OrderProduct' AND ed.entity_id = ?",
+            [(string) $lineId]
+        );
+
+        return isset($rows['stock_reverted']) ? [] : PurchaseItemMatchRules::stockMoves($rows['stock_moved'] ?? null);
+    }
+
+    private function addStock(int $inventoryId, int $productId, float $delta): void
+    {
+        $this->db()->executeStatement(
+            'INSERT INTO product_inventory (inventory_id, product_id, available, sales, purchases, transit, minimum, maximum)
+             VALUES (?, ?, ?, 0, 0, 0, 0, 0) ON DUPLICATE KEY UPDATE available = available + VALUES(available)',
+            [$inventoryId, $productId, $delta]
+        );
     }
 
     public function allConfirmed(InvoiceTax $invoice): bool

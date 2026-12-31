@@ -7,14 +7,14 @@ use ControleOnline\Entity\File;
 use ControleOnline\Entity\People;
 use ControleOnline\Library\NFePHP;
 use ControleOnline\Service\ConfigService;
-use ControleOnline\Service\Imports\InvoiceTaxImportProcessor;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface as Security;
 use Symfony\Component\HttpKernel\KernelInterface;
 
 /**
- * Brings every NF-e issued against the company from SEFAZ (NFeDistribuicaoDFe) into invoice_tax
- * (api-platform-accounting#66). Uses the company's own fiscal certificate (receita-federal-* configs);
+ * Downloads every NF-e issued against the company from SEFAZ (NFeDistribuicaoDFe) and writes each document to the
+ * `integration` table (api-platform-accounting#66); the queue turns them into invoice_tax, items and purchase
+ * order (FiscalDocumentQueue). Uses the company's own fiscal certificate (receita-federal-* configs);
  * the NSU cursor is kept in the "receita-federal-dfe-last-nsu" config, so each run continues where the last stopped.
  */
 class PurchaseInvoiceDistributionService extends NFePHP
@@ -28,21 +28,20 @@ class PurchaseInvoiceDistributionService extends NFePHP
         EntityManagerInterface $manager,
         Security $security,
         KernelInterface $appKernel,
-        private InvoiceTaxImportProcessor $importer,
         private DistDfeResponseParser $parser,
-        private PurchaseItemService $items,
+        private FiscalDocumentQueue $queue,
         private ConfigService $configService,
     ) {
         parent::__construct($manager, $security, $appKernel);
     }
 
     /**
-     * @return array{batches:int,imported:list<string>,summaries:list<string>,acknowledged:list<string>,fetched:list<string>,lastNsu:int,maxNsu:int,status:string,errors:list<string>}
+     * @return array{batches:int,queued:list<string>,summaries:list<string>,acknowledged:list<string>,fetched:list<string>,lastNsu:int,maxNsu:int,status:string,errors:list<string>}
      */
     public function sync(People $company, int $maxBatches, bool $acknowledge, bool $dryRun): array
     {
         $lastNsu = (int) ($this->configValue($company, self::LAST_NSU_KEY) ?: 0);
-        $report = ['batches' => 0, 'imported' => [], 'summaries' => [], 'acknowledged' => [], 'fetched' => [], 'notRecipient' => 0, 'lastNsu' => $lastNsu, 'maxNsu' => 0, 'status' => '', 'errors' => []];
+        $report = ['batches' => 0, 'queued' => [], 'summaries' => [], 'acknowledged' => [], 'fetched' => [], 'notRecipient' => 0, 'lastNsu' => $lastNsu, 'maxNsu' => 0, 'status' => '', 'errors' => []];
         $nextAllowed = (int) ($this->configValue($company, self::NEXT_ALLOWED_KEY) ?: 0);
         if ($nextAllowed > time()) {
             $report['status'] = 'aguardando a SEFAZ até ' . date(DATE_ATOM, $nextAllowed);
@@ -68,14 +67,14 @@ class PurchaseInvoiceDistributionService extends NFePHP
                 $report['errors'][] = 'SEFAZ: ' . $report['status'];
                 break;
             }
-            // Cursor first (never back to 0): a failure in one document does not query the page again.
+            foreach ($answer['docs'] as $doc) {
+                $this->handleDocument($company, $cnpj, $doc, $dryRun, $report);
+            }
+            // Cursor after the page is written (never back to 0): if the writing fails, the page is read again.
             $lastNsu = max($lastNsu, $answer['ultNSU']);
             $report['lastNsu'] = $lastNsu;
             if (!$dryRun) {
                 $this->saveConfig($company, self::LAST_NSU_KEY, (string) $lastNsu);
-            }
-            foreach ($answer['docs'] as $doc) {
-                $this->handleDocument($company, $cnpj, $doc, $dryRun, $report);
             }
             if ($lastNsu >= $answer['maxNSU']) {
                 if (!$dryRun) {
@@ -97,8 +96,12 @@ class PurchaseInvoiceDistributionService extends NFePHP
     private function handleDocument(People $company, string $cnpj, array $doc, bool $dryRun, array &$report): void
     {
         $kind = DistDfeResponseParser::kind($doc['schema']);
-        if ($kind === 'summary' && $doc['key']) {
-            $report['summaries'][] = $doc['key'];
+        $key = (string) $doc['key'];
+        if ($kind === 'summary' && $key !== '') {
+            $report['summaries'][] = $key;
+            if (!$dryRun) {
+                $this->queue->addDocument($company, $kind, $key, $doc['nsu'], $doc['xml']);
+            }
         }
         if ($kind !== 'nfe') {
             return;
@@ -108,14 +111,8 @@ class PurchaseInvoiceDistributionService extends NFePHP
             $report['notRecipient']++;
             return;
         }
-        $report['imported'][] = (string) $doc['key'];
-        if ($dryRun) {
-            return;
-        }
-        try {
-            $this->importItems($this->importer->importXmlContent($company, sprintf('nfe-%s.xml', $doc['key'] ?: $doc['nsu']), $doc['xml']), $report);
-        } catch (\Throwable $error) {
-            $report['errors'][] = sprintf('%s: %s', $doc['key'] ?: $doc['nsu'], $error->getMessage());
+        if ($dryRun || $this->queue->addDocument($company, $kind, $key, $doc['nsu'], $doc['xml'])) {
+            $report['queued'][] = $key;
         }
     }
 
@@ -132,25 +129,12 @@ class PurchaseInvoiceDistributionService extends NFePHP
             $answer = $this->parser->parse($tools->sefazDistDFe(0, 0, $key));
             foreach ($answer['docs'] as $doc) {
                 if (DistDfeResponseParser::kind($doc['schema']) === 'nfe') {
-                    $this->importItems($this->importer->importXmlContent($company, sprintf('nfe-%s.xml', $key), $doc['xml']), $report);
+                    $this->queue->addDocument($company, 'nfe', $key, $doc['nsu'], $doc['xml']);
                     $report['fetched'][] = $key;
                 }
             }
         } catch (\Throwable $error) {
             $report['errors'][] = sprintf('%s: %s', $key, $error->getMessage());
-        }
-    }
-
-    /** Items of the purchase NF-e, reconciled with the products (api-platform-accounting#68). */
-    private function importItems(?\ControleOnline\Entity\InvoiceTax $invoice, array &$report): void
-    {
-        if (!$invoice) {
-            return;
-        }
-        try {
-            $this->items->syncInvoice($invoice);
-        } catch (\Throwable $error) {
-            $report['errors'][] = sprintf('%s: itens: %s', $invoice->getInvoiceKey(), $error->getMessage());
         }
     }
 
