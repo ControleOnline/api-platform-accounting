@@ -92,6 +92,24 @@ final class PurchaseItemMatchRules
         return array_values(array_diff($confirmedItemNumbers, $inOrder));
     }
 
+    /**
+     * Balance moves recorded on an order line: {"moves":[{"inventory":1,"delta":2}]}.
+     *
+     * @return list<array{inventory:int,delta:float}>
+     */
+    public static function stockMoves(?string $marker): array
+    {
+        $moves = json_decode((string) $marker, true)['moves'] ?? [];
+        $out = [];
+        foreach (is_array($moves) ? $moves : [] as $move) {
+            if ((int) ($move['inventory'] ?? 0) > 0 && (float) ($move['delta'] ?? 0) != 0.0) {
+                $out[] = ['inventory' => (int) $move['inventory'], 'delta' => (float) $move['delta']];
+            }
+        }
+
+        return $out;
+    }
+
     /** Share of words in common (Dice over normalized words of 2+ characters). */
     public static function similarity(string $a, string $b): float
     {
