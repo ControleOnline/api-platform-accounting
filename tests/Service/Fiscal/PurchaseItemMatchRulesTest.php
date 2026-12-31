@@ -85,4 +85,13 @@ final class PurchaseItemMatchRulesTest extends TestCase
         self::assertSame([], PurchaseItemMatchRules::itemsMissingFromOrder([2], [$comment]));
         self::assertSame(255, mb_strlen(PurchaseItemMatchRules::lineComment(1, 'X', str_repeat('a', 300))));
     }
+
+    public function testStockMovesOfAnOrderLine(): void
+    {
+        self::assertSame(
+            [['inventory' => 3, 'delta' => 2.0]],
+            PurchaseItemMatchRules::stockMoves('{"moves":[{"inventory":3,"delta":2},{"inventory":0,"delta":1}],"at":"x"}')
+        );
+        self::assertSame([], PurchaseItemMatchRules::stockMoves(null));
+    }
 }

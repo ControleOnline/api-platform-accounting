@@ -4,6 +4,8 @@ namespace ControleOnline\Entity;
 
 use Symfony\Component\Serializer\Attribute\Groups;
 
+use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
+use ApiPlatform\Metadata\ApiFilter;
 use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
@@ -20,6 +22,7 @@ use Doctrine\ORM\Mapping as ORM;
     normalizationContext: ['groups' => ['order_invoice_tax:read']],
     denormalizationContext: ['groups' => ['order_invoice_tax:write']]
 )]
+#[ApiFilter(SearchFilter::class, properties: ['invoiceTax' => 'exact', 'order' => 'exact', 'invoiceType' => 'exact'])]
 #[ORM\Table(name: 'order_invoice_tax')]
 #[ORM\Index(name: 'invoice_tax_id', columns: ['invoice_tax_id'])]
 #[ORM\UniqueConstraint(name: 'order_id', columns: ['order_id', 'invoice_tax_id'])]
