@@ -1,16 +1,16 @@
 {
-  "version": "1.0.15",
+  "version": "1.0.16",
   "rc": 1,
-  "branch": "rc/1.0.15-rc.1",
-  "baseMaster": "43ccf8850d715135272f8703a7cb2e7aac2e82cc",
-  "baseTag": "v1.0.14-rc.1",
+  "branch": "rc/1.0.16-rc.1",
+  "baseMaster": "d42bc829d23bc104cb919315ce7c338771a03c3e",
+  "baseTag": "v1.0.15-rc.1",
   "tasks": [
     68
   ],
   "taskRepository": "ControleOnline/api-platform-accounting",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-accounting": "f426b7779e97a333176a3fcdc33803897046cde2"
+    "ControleOnline/api-platform-accounting": "8275c62019d5c93b491d5a2508b27c6d29f9dacf"
   },
-  "validation": "NF-e de compra: o pedido nasce aberto (aguardando entrega) e o estoque só entra na conferência do recebimento; o comando de correção não muda o status (api-platform-accounting#68, PR #99)."
+  "validation": "NF-e de compra: configuração de download automático (ligado com certificado) e ciência automática (sim/não, padrão não); Confirmação da Operação ao pagar a fatura e Desconhecimento ao cancelar a compra, pela fila de integração (api-platform-accounting#66, PR #102)."
 }

@@ -36,7 +36,7 @@ class FiscalDfeSyncCommand extends DefaultCommand
             ->addOption('max-batches', null, InputOption::VALUE_REQUIRED, 'Lotes de até 50 documentos por execução', '20')
             ->addOption('manifest', null, InputOption::VALUE_NONE, 'Registra Ciência da Operação nos resumos e baixa o XML completo')
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só consulta: não enfileira, não grava o NSU, não manifesta')
-            ->addOption('auto', null, InputOption::VALUE_NONE, 'Rotina (cron): só roda se a empresa ligou a config fiscal-dfe-auto-sync (sync ou manifest)');
+            ->addOption('auto', null, InputOption::VALUE_NONE, 'Rotina (cron): segue as configs fiscal-dfe-auto-download/acknowledge da empresa (padrão: ligada se houver certificado)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -60,7 +60,7 @@ class FiscalDfeSyncCommand extends DefaultCommand
         $dryRun = (bool) $this->input->getOption('dry-run');
         $manifest = (bool) $this->input->getOption('manifest');
         if ($this->input->getOption('auto')) {
-            // The cron runs in every tenant: only the companies that turned the routine on talk to SEFAZ.
+            // The cron runs in every tenant: companies without certificate, or with the download off, do not talk to SEFAZ.
             $mode = $this->distribution->autoMode($company);
             if ($mode === '') {
                 return Command::SUCCESS;
