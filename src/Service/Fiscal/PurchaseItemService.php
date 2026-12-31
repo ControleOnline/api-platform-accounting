@@ -16,6 +16,7 @@ use ControleOnline\Service\Inventory\InventoryCountersService;
 use ControleOnline\Service\StatusService;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * Purchase NF-e items and their reconciliation with ERP products (api-platform-accounting#68).
@@ -30,7 +31,9 @@ use Doctrine\ORM\EntityManagerInterface;
  * so the next NF-e of that supplier comes reconciled. As soon as a NF-e has a confirmed item it becomes a purchase
  * order (provider = supplier, client = company, dated at the NF-e issue date) linked by order_invoice_tax, holding the
  * confirmed items at the net unit cost paid; items confirmed later are appended (#71). Items without a product stay
- * pending in invoice_tax_item (with the price paid) and no product is created without a human. The NF-e is a real
+ * pending in invoice_tax_item (with the price paid) and no product is created without a human. A company supply or
+ * expense (e.g. a toner cartridge) is marked "supply": no product, no order line, no stock, never pending again, and
+ * the same supplier + cProd comes marked in the next NF-e. The NF-e is a real
  * purchase with the price paid; its order is born open (awaiting delivery, no stock) and never estimated.
  */
 class PurchaseItemService
@@ -44,13 +47,17 @@ class PurchaseItemService
         private PurchaseItemParser $parser,
         private ?InventoryCountersService $counters = null,
         private ?PurchaseNoteRecorder $notes = null,
+        private ?LoggerInterface $logger = null,
     ) {
     }
+
+    /** A barcode of another product never stops the confirmation; this says what was left out. */
+    private ?string $warning = null;
 
     /**
      * Creates/refreshes the items of a purchase NF-e and runs the automatic match on the ones not confirmed.
      *
-     * @return array{items:int,confirmed:int,suggested:int,pending:int,order:?int}
+     * @return array{items:int,confirmed:int,suggested:int,pending:int,supply:int,order:?int}
      */
     public function syncInvoice(InvoiceTax $invoice): array
     {
@@ -66,13 +73,13 @@ class PurchaseItemService
 
         $parsed = $this->parser->parse($xml);
         $repository = $this->manager->getRepository(InvoiceTaxItem::class);
-        $report = ['items' => 0, 'confirmed' => 0, 'suggested' => 0, 'pending' => 0, 'order' => null];
+        $report = ['items' => 0, 'confirmed' => 0, 'suggested' => 0, 'pending' => 0, 'supply' => 0, 'order' => null];
         foreach ($parsed['items'] as $data) {
             $item = $repository->findOneBy(['invoiceTax' => $invoice, 'itemNumber' => $data['itemNumber']]);
             if (!$item instanceof InvoiceTaxItem) {
                 $item = (new InvoiceTaxItem())->setInvoiceTax($invoice)->setItemNumber($data['itemNumber']);
             }
-            if (!$item->isConfirmed()) {
+            if (!$item->isConfirmed() && !$item->isSupply()) {
                 $item->setCompany($company)
                     ->setSupplier($invoice->getProvider())
                     ->setSupplierCode($data['supplierCode'])
@@ -127,6 +134,15 @@ class PurchaseItemService
                     return;
                 }
             }
+        }
+
+        if ($supplierId > 0 && $item->getSupplierCode() !== '' && $this->db()->fetchOne(
+            "SELECT 1 FROM invoice_tax_item WHERE company_id = ? AND supplier_id = ? AND supplier_code = ? AND match_status = 'supply' LIMIT 1",
+            [$companyId, $supplierId, $item->getSupplierCode()]
+        )) {
+            $this->markSupply($item, 'supplier_sku');
+
+            return;
         }
 
         $item->setSuggestions($this->suggestions($item));
@@ -215,10 +231,20 @@ class PurchaseItemService
      * creates the purchase order of the NF-e or appends the item to it. $received is kept for API compatibility: that
      * order is born open whatever $received says; stock only comes in at the receiving check.
      *
-     * @return array{item:int,product:int,status:string,order:?int}
+     * $supply marks the item as a company supply/expense instead of linking it to a product.
+     *
+     * @return array{item:int,product:?int,status:string,order:?int,warning?:string}
      */
-    public function confirm(InvoiceTaxItem $item, ?Product $product, bool $createProduct, bool $received): array
+    public function confirm(InvoiceTaxItem $item, ?Product $product, bool $createProduct, bool $received, bool $supply = false): array
     {
+        if ($supply) {
+            if ($product instanceof Product || $createProduct) {
+                throw new \InvalidArgumentException('Insumo não tem produto: envie só "supply".');
+            }
+
+            return $this->confirmSupply($item);
+        }
+        $this->warning = null;
         if (!$product instanceof Product && !$createProduct) {
             throw new \InvalidArgumentException('Informe o produto ou peça para criar um produto novo.');
         }
@@ -253,7 +279,35 @@ class PurchaseItemService
             $order = $this->ensurePurchaseOrder($invoice);
         }
 
-        return ['item' => (int) $item->getId(), 'product' => (int) $product->getId(), 'status' => $item->getMatchStatus(), 'order' => $order?->getId()];
+        return ['item' => (int) $item->getId(), 'product' => (int) $product->getId(), 'status' => $item->getMatchStatus(), 'order' => $order?->getId()]
+            + ($this->warning !== null ? ['warning' => $this->warning] : []);
+    }
+
+    /** @return array{item:int,product:null,status:string,order:?int} */
+    private function confirmSupply(InvoiceTaxItem $item): array
+    {
+        if ($item->isConfirmed()) {
+            throw new \InvalidArgumentException('Este item já está vinculado a um produto e não pode ser marcado como insumo.');
+        }
+        if (!$item->isSupply()) {
+            $this->markSupply($item, 'manual');
+            $this->manager->flush();
+        }
+
+        // An order that already exists only has its "items waiting" note refreshed.
+        $invoice = $item->getInvoiceTax();
+        $order = $invoice instanceof InvoiceTax ? $this->ensurePurchaseOrder($invoice) : null;
+
+        return ['item' => (int) $item->getId(), 'product' => null, 'status' => $item->getMatchStatus(), 'order' => $order?->getId()];
+    }
+
+    private function markSupply(InvoiceTaxItem $item, string $source): void
+    {
+        $item->setProduct(null)
+            ->setSuggestions([])
+            ->setMatchStatus(InvoiceTaxItem::SUPPLY)
+            ->setMatchSource($source)
+            ->setConfirmedAt(new \DateTime());
     }
 
     /** The item was matched to the wrong product: its supplier link must not bring the next NF-e to it. */
@@ -402,7 +456,8 @@ class PurchaseItemService
             $total += round($cost * $quantity, 2);
         }
         $order->setPrice(round($total, 2));
-        $unmatched = count($items) - count($confirmed);
+        $unmatched = count($items) - count($confirmed)
+            - count(array_filter($items, static fn (InvoiceTaxItem $item): bool => $item->isSupply()));
         $order->setComments(sprintf(
             'Compra pela NF-e %s (chave %s).%s',
             $invoice->getInvoiceNumber(),
@@ -502,13 +557,37 @@ class PurchaseItemService
         $this->manager->persist($product);
         $this->manager->flush();
         if ($item->getEan()) {
-            $this->db()->executeStatement(
-                "INSERT INTO product_barcode (product_id, variation_id, code, source, created_at) VALUES (?, '', ?, 'nfe', NOW())",
-                [(int) $product->getId(), $item->getEan()]
-            );
+            $this->addBarcode($product, $item->getEan());
         }
 
         return $product;
+    }
+
+    /** A barcode belongs to only one product of each company (app-community#2343): a taken one is left out. */
+    private function addBarcode(Product $product, string $code): void
+    {
+        $other = $this->db()->fetchAssociative(
+            "SELECT p.id, p.product AS name FROM product own
+               JOIN product p ON p.company_id = own.company_id AND p.id <> own.id
+               JOIN product_barcode b ON b.product_id = p.id
+              WHERE own.id = ? AND TRIM(LEADING '0' FROM b.code) = ?
+              ORDER BY p.id LIMIT 1",
+            [(int) $product->getId(), ltrim($code, '0')]
+        );
+        if ($other) {
+            $this->warning = sprintf('Este código de barras já está no produto #%d %s.', $other['id'], $other['name']);
+            $this->logger?->warning($this->warning, ['product_id' => $product->getId(), 'code' => $code]);
+
+            return;
+        }
+        $this->db()->executeStatement(
+            "INSERT INTO product_barcode (product_id, variation_id, code, source, created_at) VALUES (?, '', ?, 'nfe', NOW())",
+            [(int) $product->getId(), $code]
+        );
+        // Database lock of api-platform-products, for databases where its triggers do not exist.
+        if (class_exists(\ControleOnline\Service\ProductBarcodeRule::class)) {
+            (new \ControleOnline\Service\ProductBarcodeRule())->sync($this->db(), (int) $product->getId());
+        }
     }
 
     private function markConfirmed(InvoiceTaxItem $item, Product $product, string $source): void

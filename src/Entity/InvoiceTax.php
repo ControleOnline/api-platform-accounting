@@ -247,7 +247,7 @@ class InvoiceTax
         return $this->firstFiscalValue($this->extractFiscalXmlValue($this->getInvoice(), 'dhEmi'));
     }
 
-    /** @return array{total:int,confirmed:int,suggested:int,pending:int,status:string} */
+    /** @return array{total:int,confirmed:int,suggested:int,pending:int,supply:int,status:string} */
     #[Groups(['purchase_invoice:read'])]
     public function getReconciliation(): array
     {
