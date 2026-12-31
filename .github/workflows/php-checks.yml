@@ -52,6 +52,7 @@ jobs:
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemParserTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemMatchRulesTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseReconciliationSummaryTest.php
+          /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemSupplyTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Doctrine/InvoiceTaxSecurityExtensionTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/InvoiceTaxDownloadAccessTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/FiscalDocumentQueueTest.php
