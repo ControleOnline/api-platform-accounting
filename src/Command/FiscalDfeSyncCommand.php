@@ -35,7 +35,8 @@ class FiscalDfeSyncCommand extends DefaultCommand
         $this
             ->addOption('max-batches', null, InputOption::VALUE_REQUIRED, 'Lotes de até 50 documentos por execução', '20')
             ->addOption('manifest', null, InputOption::VALUE_NONE, 'Registra Ciência da Operação nos resumos e baixa o XML completo')
-            ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só consulta: não enfileira, não grava o NSU, não manifesta');
+            ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só consulta: não enfileira, não grava o NSU, não manifesta')
+            ->addOption('auto', null, InputOption::VALUE_NONE, 'Rotina (cron): só roda se a empresa ligou a config fiscal-dfe-auto-sync (sync ou manifest)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -57,10 +58,19 @@ class FiscalDfeSyncCommand extends DefaultCommand
         }
 
         $dryRun = (bool) $this->input->getOption('dry-run');
+        $manifest = (bool) $this->input->getOption('manifest');
+        if ($this->input->getOption('auto')) {
+            // The cron runs in every tenant: only the companies that turned the routine on talk to SEFAZ.
+            $mode = $this->distribution->autoMode($company);
+            if ($mode === '') {
+                return Command::SUCCESS;
+            }
+            $manifest = $mode === 'manifest';
+        }
         $report = $this->distribution->sync(
             $company,
             max(1, (int) $this->input->getOption('max-batches')),
-            (bool) $this->input->getOption('manifest'),
+            $manifest,
             $dryRun,
         );
         $this->output->writeln(sprintf('SEFAZ: %s | lotes %d | NSU %d de %d%s', $report['status'], $report['batches'], $report['lastNsu'], $report['maxNsu'], $dryRun ? ' | DRY-RUN' : ''));
