@@ -49,3 +49,4 @@ jobs:
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/DistDfeResponseParserTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemParserTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemMatchRulesTest.php
+          /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseReconciliationSummaryTest.php
