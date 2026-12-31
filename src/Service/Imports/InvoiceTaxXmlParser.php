@@ -54,7 +54,7 @@ class InvoiceTaxXmlParser
                 'number' => $number !== '' ? $number : '0',
                 'model' => $this->text($this->child($ide, 'mod')) ?: null,
                 'total' => $this->text($total) ?: null,
-                'provider' => $this->parseParty($this->child($infNFe, 'emit'), 'enderEmit'),
+                'provider' => $this->withAdditionalEmail($this->parseParty($this->child($infNFe, 'emit'), 'enderEmit'), $infNFe),
                 'client' => $this->parseParty($this->child($infNFe, 'dest'), 'enderDest'),
                 'carrier' => $this->parseCarrier($infNFe),
             ];
@@ -158,9 +158,41 @@ class InvoiceTaxXmlParser
         return [
             'document' => $this->digits($document),
             'name' => $this->text($this->child($party, 'xNome')),
+            'tradeName' => $this->text($this->child($party, 'xFant')),
             'stateRegistration' => $this->text($this->child($party, 'IE')),
+            'phone' => $addressTag !== '' ? $this->digits($this->text($this->child($this->child($party, $addressTag), 'fone'))) : '',
+            'email' => $this->text($this->child($party, 'email')),
             'address' => $addressTag !== '' ? $this->parseAddress($this->child($party, $addressTag)) : [],
         ];
+    }
+
+    /**
+     * The layout has no e-mail for the issuer. Only an infAdic observation explicitly named as e-mail (and not as the
+     * recipient's) is taken: free text (infCpl) may carry anyone's address, and an e-mail belongs to one person only.
+     */
+    private function withAdditionalEmail(?array $party, SimpleXMLElement $infNFe): ?array
+    {
+        if ($party === null || $party['email'] !== '') {
+            return $party;
+        }
+
+        $recipient = strtolower($this->text($this->child($this->child($infNFe, 'dest'), 'email')));
+        $infAdic = $this->child($infNFe, 'infAdic');
+        foreach ($infAdic instanceof SimpleXMLElement ? $infAdic->children($infNFe->getNamespaces()[''] ?? '') : [] as $note) {
+            if (!in_array($note->getName(), ['obsCont', 'obsFisco'], true)) {
+                continue;
+            }
+            $field = strtolower((string) ($note->attributes()['xCampo'] ?? ''));
+            $value = $this->text($this->child($note, 'xTexto'));
+            if (
+                preg_match('/e-?mail/', $field) && !preg_match('/dest|cliente|comprador/', $field)
+                && filter_var($value, FILTER_VALIDATE_EMAIL) && strtolower($value) !== $recipient
+            ) {
+                return ['email' => $value] + $party;
+            }
+        }
+
+        return $party;
     }
 
     private function parseCarrier(SimpleXMLElement $infNFe): ?array
