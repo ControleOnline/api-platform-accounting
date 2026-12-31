@@ -31,6 +31,8 @@ jobs:
           composer config prefer-stable true
           composer require --no-interaction --no-progress "nfephp-org/sped-nfe:dev-master#6996df84865210049e6d36a23861d71c1d329b33" >/dev/null
           composer require --dev --no-interaction --no-progress phpunit/phpunit:^12 >/dev/null
+          composer require --no-interaction --no-progress "api-platform/doctrine-orm:^4" doctrine/orm >/dev/null
+          composer require --no-interaction --no-progress symfony/http-foundation symfony/http-kernel symfony/security-core symfony/dependency-injection >/dev/null
           cat > /tmp/ci/autoload.php <<'PHP'
           <?php
           require '/tmp/ci/vendor/autoload.php';
@@ -50,3 +52,5 @@ jobs:
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemParserTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseItemMatchRulesTest.php
           /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/Fiscal/PurchaseReconciliationSummaryTest.php
+          /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Doctrine/InvoiceTaxSecurityExtensionTest.php
+          /tmp/ci/vendor/bin/phpunit --bootstrap /tmp/ci/autoload.php tests/Service/InvoiceTaxDownloadAccessTest.php
