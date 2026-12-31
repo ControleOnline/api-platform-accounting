@@ -74,10 +74,6 @@ class PurchaseInvoiceFixService
 
             return $report;
         }
-        if (PurchaseItemMatchRules::mustReceive($order->getStatus()?->getRealStatus(), $order->getStatus()?->getStatus())) {
-            $report['order_status_fixed'] = 1;
-            $dryRun || $order->setStatus($this->items->receivedStatus());
-        }
         if (!$issuer || $order->getProvider() !== $issuer || $order->getClient() !== $company || $order->getPayer() !== $company) {
             $report['order_parties_fixed'] = 1;
             if (!$dryRun) {

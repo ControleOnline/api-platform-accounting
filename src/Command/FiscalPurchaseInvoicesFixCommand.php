@@ -63,7 +63,7 @@ class FiscalPurchaseInvoicesFixCommand extends DefaultCommand
             $criteria['invoiceKey'] = $key;
         }
         $totals = array_fill_keys([
-            'purchases', 'not_purchase', 'unreadable', 'without_order', 'order_status_fixed', 'order_parties_fixed',
+            'purchases', 'not_purchase', 'unreadable', 'without_order', 'order_parties_fixed',
             'invoice_parties_fixed', 'people_created', 'registration_fields', 'extra_data_added', 'payables_created', 'errors',
         ], 0);
         foreach ($this->manager->getRepository(InvoiceTax::class)->findBy($criteria, ['id' => 'ASC']) as $invoice) {
