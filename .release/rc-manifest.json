@@ -1,16 +1,16 @@
 {
-  "version": "1.0.17",
+  "version": "1.0.18",
   "rc": 1,
-  "branch": "rc/1.0.17-rc.1",
-  "baseMaster": "f510606f01c2dc9ee8401f2785f60879f166942c",
-  "baseTag": "v1.0.16-rc.1",
+  "branch": "rc/1.0.18-rc.1",
+  "baseMaster": "a6596f4799cb62751bdd19527b1d5e9d2069e8d7",
+  "baseTag": "v1.0.17-rc.1",
   "tasks": [
     68
   ],
   "taskRepository": "ControleOnline/api-platform-accounting",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-accounting": "170967311a28056d4c0852d78953f14bf21078d9"
+    "ControleOnline/api-platform-accounting": "42eafd64188b5e998e5d03fcb927e3e8b3deeba3"
   },
-  "validation": "Compra da NF-e nasce em 'aguardando entrega' (fluxo oficial de compra, PR #105) e as duplicatas recebem forma de pagamento Boleto (PR #106), destravando a confirmação de itens de notas sem pedido."
+  "validation": "Trava de código de barras por empresa (app-community#2343) e item de NF-e como insumo (accounting#68)."
 }
