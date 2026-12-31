@@ -19,6 +19,9 @@ class FiscalDocumentQueue
     /** invoice_tax → items and purchase order: handled by FiscalPurchaseItemsService. */
     public const ITEMS = 'FiscalPurchaseItems';
 
+    /** Final recipient events (Confirmação / Desconhecimento): handled by FiscalDfeManifestationService. */
+    public const MANIFESTATIONS = 'FiscalDfeManifestation';
+
     public function __construct(
         private EntityManagerInterface $manager,
         private IntegrationService $integrationService,
@@ -84,6 +87,45 @@ class FiscalDocumentQueue
         }
 
         return array_slice(array_map('strval', array_keys(array_diff_key($summaries, $full))), 0, $limit);
+    }
+
+    /**
+     * One row per company, event and access key: it is the record that the event was asked, so it is never sent
+     * twice. A row that ended in error goes back to the queue.
+     */
+    public function addManifestation(People $company, int $event, string $key, int $orderId): void
+    {
+        $existing = $this->manifestationId($company, $event, $key);
+        if ($existing !== null) {
+            $this->integrationService->reopen($existing);
+
+            return;
+        }
+        $this->add(self::MANIFESTATIONS, $company, self::manifestationEventId($company, $event, $key), [
+            'event' => $event,
+            'key' => $key,
+            'orderId' => $orderId,
+        ]);
+    }
+
+    public function hasManifestation(People $company, int $event, string $key): bool
+    {
+        return $this->manifestationId($company, $event, $key) !== null;
+    }
+
+    private function manifestationId(People $company, int $event, string $key): ?int
+    {
+        $id = $this->manager->getConnection()->fetchOne(
+            'SELECT id FROM integration WHERE queue_name = ? AND people_id = ? AND headers LIKE ? ORDER BY id DESC LIMIT 1',
+            [self::MANIFESTATIONS, $company->getId(), '%"event_id":"' . self::manifestationEventId($company, $event, $key) . '"%']
+        );
+
+        return $id === false ? null : (int) $id;
+    }
+
+    private static function manifestationEventId(People $company, int $event, string $key): string
+    {
+        return sprintf('%d:event:%d:%s', $company->getId(), $event, $key);
     }
 
     public function addItems(People $company, InvoiceTax $invoice): void
