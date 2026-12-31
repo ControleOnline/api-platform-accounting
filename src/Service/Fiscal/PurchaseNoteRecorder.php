@@ -7,6 +7,7 @@ use ControleOnline\Entity\InvoiceTax;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\OrderInvoice;
 use ControleOnline\Service\StatusService;
+use ControleOnline\Service\WalletService;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -17,11 +18,13 @@ use Doctrine\ORM\EntityManagerInterface;
 class PurchaseNoteRecorder
 {
     public const KEY = 'nfe';
+    public const PAYMENT_TYPE_NAME = 'Boleto';
 
     public function __construct(
         private EntityManagerInterface $manager,
         private StatusService $statusService,
         private NFeNoteParser $parser,
+        private WalletService $walletService,
     ) {
     }
 
@@ -72,6 +75,12 @@ class PurchaseNoteRecorder
             $payable->setPayer($order->getClient());
             $payable->setReceiver($order->getProvider());
             $payable->setStatus($status);
+            // payment_type_id is NOT NULL: NF-e duplicatas are paid by boleto unless the user changes it.
+            $payable->setPaymentType($paymentType ??= $this->walletService->discoverPaymentType($order->getClient(), [
+                'paymentType' => self::PAYMENT_TYPE_NAME,
+                'frequency' => 'single',
+                'installments' => 'single',
+            ]));
             $payable->setPrice($installment['amount']);
             $payable->setDueDate($installment['dueDate'] ? new \DateTime($installment['dueDate']) : \DateTime::createFromInterface($issuedAt));
             $payable->setPortion($index + 1);
